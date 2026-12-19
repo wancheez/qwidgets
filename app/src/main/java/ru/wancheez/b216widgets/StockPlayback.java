@@ -13,12 +13,19 @@ import android.view.KeyEvent;
 import android.widget.Toast;
 import de.robv.android.xposed.XposedBridge;
 import java.util.List;
+import java.util.concurrent.atomic.AtomicInteger;
 
 final class StockPlayback {
     private final Handler main = new Handler(Looper.getMainLooper());
+    // All mutable session state and retry timers belong to this looper. A newer
+    // UI command invalidates an in-flight Binder lookup before it can act.
+    private final PlaybackQueue worker = new PlaybackQueue();
+    private final AtomicInteger commands = new AtomicInteger();
+    private int currentCommand;
+    private volatile String last;
     private final Context app;
-    private final SharedPreferences prefs;
-    private final MediaSessionManager manager;
+    private SharedPreferences prefs;
+    private MediaSessionManager manager;
     private final SourceChoice selection = new SourceChoice();
     private StockSources sources;
     private MediaController tracked;
@@ -34,36 +41,62 @@ final class StockPlayback {
             }
         }
     };
-    MusicOptions options = MusicOptions.DEFAULT;
+    volatile MusicOptions options = MusicOptions.DEFAULT;
     private MusicStartup startup;
 
     StockPlayback(Context context) {
         app = context.getApplicationContext();
-        prefs = app.getSharedPreferences("b216_stock_music", Context.MODE_PRIVATE);
-        manager = app.getSystemService(MediaSessionManager.class);
+        worker.post(() -> {
+            manager = app.getSystemService(MediaSessionManager.class);
+            prefs = app.getSharedPreferences("b216_stock_music", Context.MODE_PRIVATE);
+            last = prefs.getString("last", null);
+            available();
+        });
     }
 
     List<String> available() {
-        return AppShortcuts.players(app);
+        return Thread.currentThread() == worker ? AppShortcuts.players(app) : AppShortcuts.cachedPlayers();
     }
 
-    void installStartup(StockSources sources, MusicStartup.SourceCheck source) {
-        if (startup != null) return;
-        this.sources = sources;
-        startup = new MusicStartup(app, prefs, this, sources, source);
-        startup.install();
+    void installStartup(java.util.function.Supplier<StockSources> registry, MusicStartup.SourceCheck source) {
+        worker.post(() -> {
+            if (startup != null) return;
+            sources = registry.get();
+            startup = new MusicStartup(app, prefs, this, sources, source, worker.handler());
+            startup.install();
+        });
     }
 
     void bluetoothConnected() {
-        if (startup != null) startup.bluetoothConnected();
+        worker.post(() -> { if (startup != null) startup.bluetoothConnected(); });
     }
 
-    void rememberNative(Object pkg) throws ReflectiveOperationException {
-        if (sources != null) sources.remember(prefs, pkg);
+    void rememberNative(Object pkg) {
+        worker.post(() -> {
+            try {
+                if (sources != null) sources.remember(prefs, pkg);
+            } catch (ReflectiveOperationException failure) {
+                log("native source unavailable " + failure);
+            }
+        });
+    }
+
+    boolean superseded() { return currentCommand != commands.get(); }
+
+    void observe(Object controller, java.lang.reflect.Method getPackage, int status) {
+        worker.post(() -> {
+            try {
+                state((String) getPackage.invoke(controller), status);
+            } catch (ReflectiveOperationException failure) {
+                log("session unavailable " + failure);
+            }
+        });
     }
 
     private void confirm(String pkg) {
-        if (selection.confirmed(pkg) && sources != null) sources.confirm(pkg, prefs);
+        if (superseded() || !selection.confirmed(pkg)) return;
+        worker.handler().removeCallbacksAndMessages(selection);
+        if (sources != null) sources.confirm(pkg, prefs);
     }
 
     void syncPlaying() {
@@ -88,7 +121,7 @@ final class StockPlayback {
                 if (tracked != null && tracked.getSessionToken().equals(session.getSessionToken())) return;
                 if (tracked != null) tracked.unregisterCallback(changes);
                 tracked = session;
-                tracked.registerCallback(changes, main);
+                tracked.registerCallback(changes, worker.handler());
                 return;
             }
         } catch (RuntimeException failure) {
@@ -96,7 +129,7 @@ final class StockPlayback {
         }
     }
 
-    void state(String pkg, int state) {
+    private void state(String pkg, int state) {
         if (pkg == null) return;
         boolean supported = MediaPackages.PLAYERS.contains(pkg);
         if (state == PlaybackState.STATE_PLAYING) {
@@ -104,28 +137,31 @@ final class StockPlayback {
                 track(pkg);
                 confirm(pkg);
             }
-            if (supported && !pkg.equals(prefs.getString("last", null)))
+            if (supported && !pkg.equals(last)) {
+                last = pkg;
                 prefs.edit().putString("last", pkg).apply();
+            }
             if (startup != null) {
                 startup.cancel();
                 startup.state(supported);
             }
-        } else if (startup != null && pkg.equals(prefs.getString("last", null))
+        } else if (startup != null && pkg.equals(last)
                 && (state == PlaybackState.STATE_PAUSED || state == PlaybackState.STATE_STOPPED)) {
             startup.state(false);
         }
     }
 
     String preferred() {
-        return options.choose(prefs.getString("last", null), available());
+        return options.choose(last, available());
     }
 
     // Never open an activity or queue retries on an unattended launch.
     void autoplay(String pkg) {
         if (pkg == null) return;
         MediaController session = find(pkg, false);
+        if (superseded()) return;
         if (session != null) {
-            if (playing(session)) return;
+            if (playing(session) || superseded()) return;
             session.getTransportControls().play();
             log("autoplay session " + pkg);
         } else {
@@ -153,29 +189,58 @@ final class StockPlayback {
     private MediaController find(String pkg, boolean explicit) {
         MediaController found = null;
         for (MediaController session : manager.getActiveSessions(null)) {
-            if (playing(session) && (!explicit || pkg.equals(session.getPackageName()))) return session;
-            if (pkg.equals(session.getPackageName()) && found == null) found = session;
+            boolean matches = pkg.equals(session.getPackageName());
+            if (explicit && !matches) continue;
+            if (playing(session)) return session;
+            if (matches && found == null) found = session;
         }
         return found;
     }
 
     boolean start(String requested) {
-        return start(requested, false);
+        return start(requested, null);
     }
 
-    boolean select(String pkg) {
-        return start(pkg, true);
+    boolean start(String requested, Runnable fallback) {
+        return enqueue(requested, false, fallback);
+    }
+
+    void select(String pkg) {
+        enqueue(pkg, true, null);
+    }
+
+    private boolean enqueue(String requested, boolean manual, Runnable fallback) {
+        if (requested == null && preferred() == null) return false;
+        int command = commands.incrementAndGet();
+        worker.post(() -> {
+            if (command != commands.get()) return;
+            stopPending(command);
+            if (start(requested, manual) || superseded()) return;
+            if (manual) notifyFailure("Не удалось запустить " + MediaPackages.label(requested));
+            else if (fallback != null) main.post(() -> {
+                if (command == commands.get()) fallback.run();
+            });
+        });
+        return true;
+    }
+
+    private void notifyFailure(String message) {
+        int command = currentCommand;
+        main.post(() -> {
+            if (command == commands.get()) Toast.makeText(app, message, Toast.LENGTH_SHORT).show();
+        });
     }
 
     private boolean start(String requested, boolean manual) {
         try {
-            cancel();
+            if (manual) log("selected " + requested);
             String pkg = requested != null ? requested : preferred();
             if (pkg == null) return false;
             boolean explicit = requested != null;
             MediaController session = find(pkg, explicit);
             int id = selection.begin(pkg, manual);
             PlaybackState state = session == null ? null : session.getPlaybackState();
+            if (superseded()) return false;
             if (playing(state)) {
                 if (state.getState() == PlaybackState.STATE_PLAYING) {
                     confirm(session.getPackageName());
@@ -197,7 +262,7 @@ final class StockPlayback {
             } else {
                 return open(pkg, id, explicit);
             }
-            main.postDelayed(() -> retry(pkg, id, true, explicit, false), 1800);
+            retryAfter(pkg, id, true, explicit, false, 1800);
             return true;
         } catch (RuntimeException failure) {
             selection.cancel();
@@ -208,6 +273,18 @@ final class StockPlayback {
 
     void skip(MediaController session, SkipPress.Direction direction) {
         cancel();
+        worker.post(() -> sendSkip(session, direction));
+    }
+
+    void toggle(MediaController session) {
+        cancel();
+        worker.post(() -> {
+            if (playing(session)) session.getTransportControls().pause();
+            else session.getTransportControls().play();
+        });
+    }
+
+    private void sendSkip(MediaController session, SkipPress.Direction direction) {
         boolean next = direction == SkipPress.Direction.NEXT;
         String command = next ? "next" : "previous";
         long action = next ? PlaybackState.ACTION_SKIP_TO_NEXT : PlaybackState.ACTION_SKIP_TO_PREVIOUS;
@@ -234,6 +311,7 @@ final class StockPlayback {
         for (ResolveInfo receiver : app.getPackageManager().queryBroadcastReceivers(button, 0)) {
             android.content.pm.ActivityInfo info = receiver.activityInfo;
             if (info == null || !info.exported || !info.enabled || !pkg.equals(info.packageName)) continue;
+            if (superseded()) return false;
             button.setClassName(pkg, info.name);
             try {
                 for (int action : new int[]{KeyEvent.ACTION_DOWN, KeyEvent.ACTION_UP}) {
@@ -250,6 +328,7 @@ final class StockPlayback {
 
     private boolean open(String pkg, int id, boolean explicit) {
         Intent intent = app.getPackageManager().getLaunchIntentForPackage(pkg);
+        if (superseded()) return false;
         if (intent == null) {
             selection.cancel();
             return false;
@@ -257,16 +336,21 @@ final class StockPlayback {
         app.startActivity(intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK));
         log("opened " + pkg);
         for (int delay : new int[]{500, 1400, 3000, 5500, 7000}) {
-            main.postDelayed(() -> retry(pkg, id, false, explicit, delay == 7000), delay);
+            retryAfter(pkg, id, false, explicit, delay == 7000, delay);
         }
         return true;
     }
 
+    private void retryAfter(String pkg, int id, boolean beforeOpen, boolean explicit, boolean last, int delay) {
+        worker.handler().postDelayed(() -> retry(pkg, id, beforeOpen, explicit, last), selection, delay);
+    }
+
     private void retry(String pkg, int id, boolean beforeOpen, boolean explicit, boolean last) {
-        if (!selection.pending(id)) return;
+        if (superseded() || !selection.pending(id)) return;
         try {
             MediaController session = find(pkg, explicit);
             PlaybackState state = session == null ? null : session.getPlaybackState();
+            if (superseded()) return;
             if (state != null && state.getState() == PlaybackState.STATE_PLAYING) {
                 confirm(session.getPackageName());
                 selection.cancel();
@@ -275,13 +359,13 @@ final class StockPlayback {
             switch (selection.retry(id, beforeOpen, playing(state), session != null, last)) {
                 case OPEN:
                     if (!open(pkg, id, explicit))
-                        Toast.makeText(app, "Плеер недоступен", Toast.LENGTH_SHORT).show();
+                        notifyFailure("Плеер недоступен");
                     break;
                 case PLAY:
                     session.getTransportControls().play();
                     break;
                 case WAIT:
-                    if (beforeOpen) main.postDelayed(() -> retry(pkg, id, true, explicit, true), 4000);
+                    if (beforeOpen) retryAfter(pkg, id, true, explicit, true, 4000);
                     break;
                 case STOP:
                     selection.cancel();
@@ -295,6 +379,14 @@ final class StockPlayback {
     }
 
     void cancel() {
+        int command = commands.incrementAndGet();
+        if (Thread.currentThread() == worker) stopPending(command);
+        else worker.post(() -> stopPending(command));
+    }
+
+    private void stopPending(int command) {
+        currentCommand = command;
+        worker.handler().removeCallbacksAndMessages(selection);
         selection.cancel();
         if (startup != null) startup.cancel();
     }

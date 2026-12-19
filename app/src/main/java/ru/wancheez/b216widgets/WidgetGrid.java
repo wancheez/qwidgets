@@ -18,25 +18,48 @@ final class WidgetGrid extends GridLayout {
     private static final Set<WidgetGrid> attached = Collections.newSetFromMap(new WeakHashMap<>());
     private static volatile Map<String, WidgetSpec> catalog = Collections.emptyMap();
     private static ContentObserver observer;
+    private static boolean registered; // reader thread only
+    private static boolean loaded;
+    private static int revision;
+    private static final long[] RETRIES = {1000, 3000, 10000, 30000};
     static java.util.function.Consumer<Map<String, WidgetSpec>> onChange = WidgetGrid::publish;
     private WidgetSpec rendered;
-    // Seed from the launcher's existing catalog load. Scrolling never queries the provider.
-    static synchronized Map<String, WidgetSpec> read(Context context) {
+    // Called on the launcher's main looper. Neither registration nor the first
+    // provider start may hold up loadCardMap, even if the module process is cold.
+    static void start(Context context) {
+        if (observer != null) return;
         Context app = context.getApplicationContext();
-        if (observer == null) {
-            observer = new ContentObserver(ui) {
-                @Override public void onChange(boolean self) {
-                    reader.execute(() -> {
-                        Map<String, WidgetSpec> next = query(app);
-                        if (next != null) ui.post(() -> WidgetGrid.onChange.accept(next));
-                    });
+        observer = new ContentObserver(ui) {
+            @Override public void onChange(boolean self) { request(app, 0); }
+        };
+        request(app, 0);
+    }
+
+    private static void request(Context app, int attempt) {
+        int ticket = ++revision;
+        reader.execute(() -> {
+            if (!registered) {
+                try {
+                    app.getContentResolver().registerContentObserver(MusicProvider.WIDGETS, false, observer);
+                    registered = true;
+                } catch (RuntimeException error) {
+                    NativeSurfaceHost.log("widget observer: " + error);
                 }
-            };
-            app.getContentResolver().registerContentObserver(MusicProvider.WIDGETS, false, observer);
-        }
-        Map<String, WidgetSpec> next = query(app);
-        if (next != null) catalog = next;
-        return catalog;
+            }
+            Map<String, WidgetSpec> next = query(app);
+            boolean retry = next == null || !registered;
+            ui.post(() -> {
+                if (ticket != revision) return;
+                if (next != null) onChange.accept(next);
+                if (retry && attempt < RETRIES.length) ui.postDelayed(() -> {
+                    if (ticket == revision) request(app, attempt + 1);
+                }, RETRIES[attempt]);
+            });
+        });
+    }
+
+    static Map<String, String> labels(String placement) {
+        return loaded ? WidgetCatalog.labels(catalog) : WidgetCatalog.reserved(placement);
     }
 
     private static Map<String, WidgetSpec> query(Context app) {
@@ -47,6 +70,7 @@ final class WidgetGrid extends GridLayout {
     }
 
     static void publish(Map<String, WidgetSpec> next) {
+        loaded = true;
         catalog = next;
         for (WidgetGrid grid : new ArrayList<>(attached)) grid.reload();
     }

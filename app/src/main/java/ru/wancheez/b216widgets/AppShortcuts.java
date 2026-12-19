@@ -17,15 +17,16 @@ import java.util.HashSet;
 import java.util.List;
 import java.util.Set;
 import java.util.concurrent.Executor;
-import java.util.concurrent.Executors;
 import ru.wancheez.b216widgets.WidgetSpec.Block;
 
 final class AppShortcuts {
-    static final Executor loader = Executors.newSingleThreadExecutor();
+    static final Executor loader = WidgetCaches.local;
     final ComponentName component;
     final String label;
     private static volatile List<AppShortcuts> catalog;
     private static volatile List<String> players;
+    private static volatile List<String> previousPlayers = List.of();
+    private static volatile Context playerContext;
     private static volatile int revision;
     private static final android.util.LruCache<String, Drawable.ConstantState> icons =
             new android.util.LruCache<>(48);
@@ -35,9 +36,16 @@ final class AppShortcuts {
         catalog = null;
         players = null;
         icons.evictAll();
+        Context app = playerContext;
+        if (app != null) loader.execute(() -> players(app));
+    }
+
+    static List<String> cachedPlayers() {
+        return previousPlayers;
     }
 
     static List<String> players(Context context) {
+        playerContext = context.getApplicationContext();
         WidgetCaches.install(context);
         int start = revision;
         List<String> cached = players;
@@ -48,17 +56,22 @@ final class AppShortcuts {
         }
         List<String> snapshot = List.copyOf(result);
         synchronized (AppShortcuts.class) {
-            if (revision == start) players = snapshot;
+            if (revision == start) previousPlayers = players = snapshot;
         }
         return snapshot;
+    }
+
+    static Drawable cachedIcon(Context context, String key) {
+        Drawable.ConstantState cached = icons.get(key);
+        return cached == null ? null : cached.newDrawable(context.getResources()).mutate();
     }
 
     static Drawable icon(Context context, String pkg, ComponentName component)
             throws PackageManager.NameNotFoundException {
         int start = revision;
         String key = component == null ? pkg : component.flattenToString();
-        Drawable.ConstantState cached = icons.get(key);
-        if (cached != null) return cached.newDrawable(context.getResources()).mutate();
+        Drawable cached = cachedIcon(context, key);
+        if (cached != null) return cached;
         PackageManager pm = context.getPackageManager();
         Drawable result;
         if (component == null) result = pm.getApplicationIcon(pkg);

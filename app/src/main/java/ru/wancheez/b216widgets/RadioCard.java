@@ -19,7 +19,6 @@ import android.media.MediaDescription;
 import android.media.MediaMetadata;
 import android.media.browse.MediaBrowser;
 import android.media.session.MediaController;
-import android.media.session.MediaSessionManager;
 import android.media.session.PlaybackState;
 import android.os.Bundle;
 import android.os.Handler;
@@ -70,11 +69,15 @@ final class RadioCard extends LinearLayout implements View.OnAttachStateChangeLi
     private MediaBrowser.SubscriptionCallback subscription;
     private String subscribedId;
     private MediaController controller;
-    private MediaSessionManager sessions;
+    private SessionObserver observer;
+    private PlaybackState state;
+    private MediaMetadata metadata;
+    private boolean discovering;
+    private String lastStation;
     private boolean attached;
     private boolean connectionFailed, catalogRequested;
     private int generation;
-    private long playRequestedAt;
+    private volatile long playRequestedAt;
     private boolean playCommandSent, resumeKeySent, triedPlayWithoutState, triedResumeKey;
     private final Runnable advancePlay = this::advancePlayRequest;
     private String selectedId;
@@ -84,17 +87,6 @@ final class RadioCard extends LinearLayout implements View.OnAttachStateChangeLi
     private String startupFolder;
     private boolean searchedStations;
     private long lastStationAttemptAt;
-
-    private final MediaController.Callback playback = new MediaController.Callback() {
-        @Override public void onPlaybackStateChanged(PlaybackState state) {
-            render();
-            if (playRequestedAt != 0) advancePlayRequest();
-        }
-        @Override public void onMetadataChanged(MediaMetadata metadata) { render(); }
-        @Override public void onSessionDestroyed() { useController(null); findSession(); }
-    };
-    private final MediaSessionManager.OnActiveSessionsChangedListener sessionListener =
-            list -> findSession();
 
     RadioCard(Context context, boolean preview, boolean music) {
         super(context);
@@ -375,18 +367,38 @@ final class RadioCard extends LinearLayout implements View.OnAttachStateChangeLi
         connectionFailed = false;
         catalogRequested = false;
         generation++;
-        sessions = (MediaSessionManager) getContext().getSystemService(Context.MEDIA_SESSION_SERVICE);
-        try {
-            sessions.addOnActiveSessionsChangedListener(sessionListener, null, main);
-            findSession();
-        } catch (SecurityException unavailable) {
-            // A MediaBrowser can still connect on demand without global session permission.
-            sessions = null;
-        } catch (RuntimeException failure) { fail("Нет доступа к плееру", failure); }
+        observer = new SessionObserver(getContext(), mediaPackage, null, true, this::show);
+        if (!music) {
+            int epoch = generation;
+            Context app = getContext().getApplicationContext();
+            observer.execute(() -> {
+                String saved = app.getSharedPreferences("q05_radio", Context.MODE_PRIVATE).getString(LAST_STATION, null);
+                main.post(() -> {
+                    if (generation == epoch && selectedId == null) lastStation = saved;
+                });
+            });
+        }
     }
 
     private void connectBrowser(int epoch) {
-        ComponentName service = findBrowserService();
+        if (discovering) return;
+        discovering = true;
+        observer.execute(() -> {
+            ComponentName service = findBrowserService();
+            main.post(() -> {
+                if (!attached || generation != epoch) return;
+                discovering = false;
+                if (service == null && catalogRequested) {
+                    catalogRequested = false;
+                    openRadio();
+                    return;
+                }
+                if (catalogRequested || playRequestedAt != 0) connectBrowser(epoch, service);
+            });
+        });
+    }
+
+    private void connectBrowser(int epoch, ComponentName service) {
         if (service == null) {
             if (playRequestedAt == 0) subtitle.setText(music ? appLabel : "Каталог недоступен");
             XposedBridge.log("B216Radio: no exported browser service");
@@ -403,7 +415,7 @@ final class RadioCard extends LinearLayout implements View.OnAttachStateChangeLi
                         if (!attached || generation != epoch) return;
                         try {
                             connectionFailed = false;
-                            useController(new MediaController(getContext(), browser.getSessionToken()));
+                            observer.browser(browser.getSessionToken());
                             XposedBridge.log("B216Radio: browser connected");
                             if (playRequestedAt != 0) advancePlayRequest();
                             if (catalogRequested) {
@@ -417,15 +429,14 @@ final class RadioCard extends LinearLayout implements View.OnAttachStateChangeLi
                         connectionFailed = true;
                         if (playRequestedAt == 0) subtitle.setText(music ? appLabel : "Каталог недоступен");
                         XposedBridge.log("B216Radio: browser connection failed");
-                        findSession();
+                        observer.refresh();
                         if (playRequestedAt != 0) advancePlayRequest();
                     }
                     @Override public void onConnectionSuspended() {
                         if (generation != epoch || !attached) return;
                         connectionFailed = true;
                         subtitle.setText("Связь с радио прервана");
-                        useController(null);
-                        findSession();
+                        observer.browser(null);
                         if (playRequestedAt != 0) advancePlayRequest();
                     }
                 }, hints);
@@ -470,10 +481,13 @@ final class RadioCard extends LinearLayout implements View.OnAttachStateChangeLi
         attached = false;
         clearPlayRequest();
         generation++;
-        try {
-            if (sessions != null) sessions.removeOnActiveSessionsChangedListener(sessionListener);
-        } catch (RuntimeException failure) { fail("Ошибка отключения плеера", failure); }
-        useController(null);
+        discovering = false;
+        observer.close();
+        observer = null;
+        controller = null;
+        state = null;
+        metadata = null;
+        render();
         if (browser != null) {
             try { browser.disconnect(); }
             catch (RuntimeException failure) { fail("Ошибка отключения каталога", failure); }
@@ -485,37 +499,20 @@ final class RadioCard extends LinearLayout implements View.OnAttachStateChangeLi
         path.clear();
     }
 
-    private void findSession() {
-        if (!attached || sessions == null) return;
-        try {
-            for (MediaController candidate : sessions.getActiveSessions(null)) {
-                if (mediaPackage.equals(candidate.getPackageName())) {
-                    if (controller == null || !controller.getSessionToken().equals(candidate.getSessionToken())) {
-                        useController(candidate);
-                    }
-                    if (playRequestedAt != 0) main.post(advancePlay);
-                    return;
-                }
-            }
-        } catch (RuntimeException failure) { fail("Нет доступа к плееру", failure); }
-    }
-
-    private void useController(MediaController value) {
-        boolean changed = controller == null || value == null
-                || !controller.getSessionToken().equals(value.getSessionToken());
-        if (controller != null) controller.unregisterCallback(playback);
-        controller = value;
-        if (changed && playRequestedAt != 0) {
+    private void show(MediaController value, PlaybackState status, MediaMetadata data, String pkg, String name) {
+        if (controller != value && playRequestedAt != 0) {
             playCommandSent = false;
             triedPlayWithoutState = false;
         }
-        if (controller != null) controller.registerCallback(playback, main);
+        controller = value;
+        state = status;
+        metadata = data;
         render();
+        if (playRequestedAt != 0) advancePlayRequest();
     }
 
     private int stationIndex() {
         String id = null;
-        MediaMetadata metadata = controller == null ? null : controller.getMetadata();
         if (metadata != null) id = metadata.getString(MediaMetadata.METADATA_KEY_MEDIA_ID);
         // When metadata has an ID it is authoritative, including external station changes.
         if (id == null) id = selectedId;
@@ -539,8 +536,6 @@ final class RadioCard extends LinearLayout implements View.OnAttachStateChangeLi
     }
 
     private void render() {
-        PlaybackState state = controller == null ? null : controller.getPlaybackState();
-        MediaMetadata metadata = controller == null ? null : controller.getMetadata();
         long actions = state == null ? 0 : state.getActions();
         boolean playing = isPlaying(state);
         if (metadata == null) {
@@ -581,11 +576,10 @@ final class RadioCard extends LinearLayout implements View.OnAttachStateChangeLi
     }
 
     private void togglePlayback() {
-        PlaybackState state = controller == null ? null : controller.getPlaybackState();
         if (isPlaying(state)) {
             clearPlayRequest();
             if ((state.getActions() & (PlaybackState.ACTION_PAUSE | PlaybackState.ACTION_PLAY_PAUSE)) != 0)
-                controller.getTransportControls().pause();
+                observer.command(controller, controls -> controls.pause());
             return;
         }
         if (playRequestedAt != 0) return;
@@ -596,7 +590,7 @@ final class RadioCard extends LinearLayout implements View.OnAttachStateChangeLi
         }
         playRequestedAt = SystemClock.elapsedRealtime();
         render();
-        findSession();
+        observer.refresh();
         if (controller == null || !music || state == null
                 || state.getState() == PlaybackState.STATE_NONE || state.getState() == PlaybackState.STATE_STOPPED) {
             if (browser == null) connectBrowser(generation);
@@ -617,7 +611,6 @@ final class RadioCard extends LinearLayout implements View.OnAttachStateChangeLi
     private void advancePlayRequest() {
         main.removeCallbacks(advancePlay);
         if (!attached || playRequestedAt == 0) return;
-        PlaybackState state = controller == null ? null : controller.getPlaybackState();
         if (state != null && state.getState() == PlaybackState.STATE_PLAYING) {
             clearPlayRequest();
             render();
@@ -651,8 +644,7 @@ final class RadioCard extends LinearLayout implements View.OnAttachStateChangeLi
                     main.postDelayed(advancePlay, 650);
                     return;
                 }
-                String last = getContext().getSharedPreferences("q05_radio", Context.MODE_PRIVATE)
-                        .getString(LAST_STATION, null);
+                String last = lastStation;
                 if (last != null && lastStationAttemptAt == 0) {
                     lastStationAttemptAt = SystemClock.elapsedRealtime();
                     requestStation(last);
@@ -668,17 +660,25 @@ final class RadioCard extends LinearLayout implements View.OnAttachStateChangeLi
                     && (music || searchedStations || (elapsed >= 6500 && (actions & PlaybackState.ACTION_PLAY_FROM_MEDIA_ID) == 0))
                     && (actions & (PlaybackState.ACTION_PLAY | PlaybackState.ACTION_PLAY_PAUSE)) != 0) {
                 playCommandSent = true;
-                controller.getTransportControls().play();
+                observer.command(controller, controls -> controls.play());
                 XposedBridge.log("B216Radio: cold play through media session");
             } else if (music && !playCommandSent && !resumeKeySent && elapsed >= 2200 && controller != null
                     && !triedPlayWithoutState && (state == null || state.getState() == PlaybackState.STATE_NONE)) {
                 triedPlayWithoutState = true;
-                controller.getTransportControls().play();
+                observer.command(controller, controls -> controls.play());
                 XposedBridge.log("B216Radio: play requested on initializing session");
             } else if (!triedResumeKey && elapsed >= 3800 && !isPlaying(state)
                     && (lastStationAttemptAt == 0 || searchedStations)) {
                 triedResumeKey = true;
-                resumeKeySent = sendResumeKey();
+                long requested = playRequestedAt;
+                resumeKeySent = true;
+                observer.execute(() -> {
+                    if (playRequestedAt != requested) return;
+                    boolean sent = sendResumeKey(requested);
+                    main.post(() -> {
+                        if (playRequestedAt == requested) resumeKeySent = sent;
+                    });
+                });
             }
         } catch (RuntimeException failure) {
             XposedBridge.log("B216Radio: cold play request failed " + failure.getClass().getSimpleName());
@@ -686,7 +686,7 @@ final class RadioCard extends LinearLayout implements View.OnAttachStateChangeLi
         main.postDelayed(advancePlay, 650);
     }
 
-    private boolean sendResumeKey() {
+    private boolean sendResumeKey(long requested) {
         Context context = getContext();
         try {
             PackageManager packages = context.getPackageManager();
@@ -711,6 +711,7 @@ final class RadioCard extends LinearLayout implements View.OnAttachStateChangeLi
             if (!info.exported || !info.enabled || !info.applicationInfo.enabled) return false;
             open.setComponent(receiver)
                     .putExtra(Intent.EXTRA_KEY_EVENT, new KeyEvent(KeyEvent.ACTION_DOWN, KeyEvent.KEYCODE_MEDIA_PLAY));
+            if (requested != playRequestedAt) return false;
             context.sendBroadcast(open);
             XposedBridge.log("B216Radio: cold play sent to media button receiver for " + mediaPackage);
             return true;
@@ -752,7 +753,8 @@ final class RadioCard extends LinearLayout implements View.OnAttachStateChangeLi
                 if (controller != null && children.size() == 1 && children.get(0).isPlayable()
                         && !children.get(0).isBrowsable()) {
                     try {
-                        controller.getTransportControls().playFromMediaId(children.get(0).getMediaId(), null);
+                        String id = children.get(0).getMediaId();
+                        observer.command(controller, controls -> controls.playFromMediaId(id, null));
                         playCommandSent = true;
                         XposedBridge.log("B216Music: requested recent item");
                     } catch (RuntimeException failure) {
@@ -831,29 +833,40 @@ final class RadioCard extends LinearLayout implements View.OnAttachStateChangeLi
 
     private void skip(int direction) {
         if (controller == null) return;
-        PlaybackState state = controller.getPlaybackState();
         long actions = state == null ? 0 : state.getActions();
         int index = stationIndex();
         if ((actions & PlaybackState.ACTION_PLAY_FROM_MEDIA_ID) != 0 && index >= 0 && stationList.size() > 1) {
             play(stationList.get((index + direction + stationList.size()) % stationList.size()));
         } else if (direction > 0 && (actions & PlaybackState.ACTION_SKIP_TO_NEXT) != 0) {
-            controller.getTransportControls().skipToNext();
+            observer.command(controller, controls -> controls.skipToNext());
         } else if (direction < 0 && (actions & PlaybackState.ACTION_SKIP_TO_PREVIOUS) != 0) {
-            controller.getTransportControls().skipToPrevious();
+            observer.command(controller, controls -> controls.skipToPrevious());
         }
     }
 
     private void openRadio() {
-        android.content.Intent intent = getContext().getPackageManager().getLaunchIntentForPackage(mediaPackage);
-        if (intent == null) { subtitle.setText("Приложение недоступно"); return; }
-        getContext().startActivity(intent.addFlags(android.content.Intent.FLAG_ACTIVITY_NEW_TASK));
+        Context app = getContext().getApplicationContext();
+        int epoch = generation;
+        observer.execute(() -> {
+            Intent intent = app.getPackageManager().getLaunchIntentForPackage(mediaPackage);
+            main.post(() -> {
+                if (!attached || generation != epoch) return;
+                if (intent == null) { subtitle.setText("Приложение недоступно"); return; }
+                try { app.startActivity(intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)); }
+                catch (RuntimeException missing) { fail("Приложение недоступно", missing); }
+            });
+        });
     }
 
     private void showStations() {
         if (catalog.getVisibility() == VISIBLE) { hideCatalog(); return; }
         clearPlayRequest();
-        if (browser == null) connectBrowser(generation);
-        if (browser == null) { openRadio(); return; }
+        if (browser == null) {
+            catalogRequested = true;
+            subtitle.setText("Подключение к каталогу…");
+            connectBrowser(generation);
+            return;
+        }
         if (!browser.isConnected()) {
             catalogRequested = true;
             if (connectionFailed) {
@@ -954,7 +967,6 @@ final class RadioCard extends LinearLayout implements View.OnAttachStateChangeLi
 
     private void play(MediaBrowser.MediaItem item) {
         if (controller == null) { subtitle.setText("Плеер ещё не подключён"); return; }
-        PlaybackState state = controller.getPlaybackState();
         if (state == null || (state.getActions() & PlaybackState.ACTION_PLAY_FROM_MEDIA_ID) == 0) {
             subtitle.setText("Плеер не разрешил выбор станции"); return;
         }
@@ -965,10 +977,13 @@ final class RadioCard extends LinearLayout implements View.OnAttachStateChangeLi
     }
 
     private void requestStation(String id) {
-        controller.getTransportControls().playFromMediaId(id, null);
-        selectedId = id;
-        getContext().getSharedPreferences("q05_radio", Context.MODE_PRIVATE)
-                .edit().putString(LAST_STATION, id).apply();
+        selectedId = lastStation = id;
+        Context app = getContext().getApplicationContext();
+        observer.command(controller, controls -> {
+            controls.playFromMediaId(id, null);
+            app.getSharedPreferences("q05_radio", Context.MODE_PRIVATE)
+                    .edit().putString(LAST_STATION, id).apply();
+        });
         XposedBridge.log("B216Radio: station play requested");
     }
 }

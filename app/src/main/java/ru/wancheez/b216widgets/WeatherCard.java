@@ -218,7 +218,7 @@ final class WeatherCard extends FrameLayout implements WeatherFeed.Listener {
         if (cityAtlas != null || loadingAtlas) return;
         loadingAtlas = true;
         Context app = getContext().getApplicationContext();
-        WeatherForecast.NETWORK.execute(() -> {
+        WidgetCaches.local.execute(() -> {
             android.graphics.Bitmap image = readAtlas(app);
             main.post(() -> {
                 loadingAtlas = false;

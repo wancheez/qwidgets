@@ -102,6 +102,38 @@ public final class WidgetCatalogTest {
         assert live.flush(m, true).isEmpty();
         assert m.displayed.equals(List.of(music, stock)) && m.redraws == 1;
         assert m.all.equals(List.of(music, stock, hidden));
+        // Cold start can precede the provider. Preserve only previously placed
+        // IDs until a real catalog arrives, including saves made during the delay.
+        String layout = new JSONArray()
+                .put(new JSONObject().put("className", a.id))
+                .put(new JSONObject().put("className", "stock"))
+                .put(new JSONObject().put("className", CardLayout.MUSIC))
+                .put(new JSONObject().put("className", b.id)).toString();
+        CardLayout.Saved saved = CardLayout.save(layout);
+        Map<String,String> waiting = WidgetCatalog.reserved(saved.state);
+        assert waiting.keySet().equals(java.util.Set.of(a.id, b.id));
+        assert WidgetCatalog.reserved("bad json").isEmpty();
+        assert !saved.nativeCards.contains(WidgetSpec.PREFIX);
+        Card pendingA = new Card(a.id, waiting.get(a.id));
+        Card pendingB = new Card(b.id, waiting.get(b.id));
+        live.loaded(m, waiting);
+        m.all = List.of(music, pendingA, pendingB, stock, hidden);
+        m.displayed = List.of(pendingA, stock, music, pendingB);
+        m.isDynamicEdit = true;
+        live.queue(Map.of(a.id, a, b.id, b));
+        assert live.flush(null, false) == null;
+        assert m.displayed.get(0) == pendingA;
+        m.isDynamicEdit = false;
+        int before = m.redraws;
+        live.flush(m, false);
+        assert m.redraws == before && m.displayed.get(0).name.equals(a.name);
+        assert m.displayed.get(3).name.equals(b.name);
+        assert m.displayed.get(1) == stock && m.displayed.get(2) == music;
+        live.loaded(m, waiting);
+        live.queue(Map.of(b.id, b));
+        live.flush(null, false);
+        assert m.redraws == before + 1 && m.displayed.size() == 3;
+        assert m.displayed.get(0) == stock && m.displayed.get(2).id.equals(b.id);
         System.out.println("Live widget catalog, editor save/cancel and placement passed");
     }
 }

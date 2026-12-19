@@ -36,6 +36,8 @@ final class WidgetCatalog {
         update = manager.getMethod("updateCards");
     }
 
+    boolean initialized() { return owner != null; }
+
     void loaded(Object owner, Map<String, String> names) {
         this.owner = owner;
         this.names = names;
@@ -59,6 +61,22 @@ final class WidgetCatalog {
             names = labels;
         }
         return next;
+    }
+
+    // Reserve only previously placed cards until we receive an authoritative
+    // snapshot. An early OEM layout save must not erase a user's positions.
+    static Map<String, String> reserved(String placement) {
+        Map<String, String> labels = new LinkedHashMap<>();
+        for (String id : CardLayout.restore(placement, Collections.emptyList())) {
+            if (!isWidget(id)) continue;
+            try {
+                java.util.UUID.fromString(id.substring(WidgetSpec.PREFIX.length()));
+                labels.put(id, "Мой виджет");
+            } catch (IllegalArgumentException invalid) {
+                // A stale or malformed placement is not a new card.
+            }
+        }
+        return labels;
     }
 
     static Map<String, String> labels(Map<String, WidgetSpec> widgets) {

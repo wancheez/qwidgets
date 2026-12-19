@@ -183,9 +183,20 @@ public final class StockCardHook implements IXposedHookLoadPackage {
         WidgetCatalog live = new WidgetCatalog(manager, entity, parseCards, getId, setDisplayed,
                 catalog, displayed, cache);
         WidgetGrid.onChange = next -> {
+            if (!live.initialized()) {
+                WidgetGrid.publish(next);
+                return;
+            }
             live.queue(next);
             refresh(live, null, false);
         };
+        XposedHelpers.findAndHookMethod(android.app.Instrumentation.class, "callApplicationOnCreate",
+                android.app.Application.class, new XC_MethodHook() {
+                    @Override protected void afterHookedMethod(MethodHookParam param) {
+                        Context app = (Context) param.args[0];
+                        if (LAUNCHER.equals(app.getPackageName())) WidgetGrid.start(app);
+                    }
+                });
         XposedHelpers.findAndHookMethod(manager, "updateCards", new XC_MethodHook() {
             @Override protected void beforeHookedMethod(MethodHookParam param) {
                 refresh(live, param.thisObject, true);
@@ -208,8 +219,9 @@ public final class StockCardHook implements IXposedHookLoadPackage {
                     List<?> cards = (List<?>) catalog.get(param.thisObject);
                     if (cards == null) return;
                     Map<String, Object> custom = new java.util.LinkedHashMap<>();
-                    Map<String, WidgetSpec> widgets = WidgetGrid.read((Context) getContext.invoke(null));
-                    Map<String, String> names = WidgetCatalog.labels(widgets);
+                    WidgetGrid.start((Context) getContext.invoke(null));
+                    SharedPreferences storage = (SharedPreferences) sharedPreferences.get(null);
+                    Map<String, String> names = WidgetGrid.labels(storage.getString(PLACEMENT, ""));
                     List<?> entries = (List<?>) parseCards.invoke(null, cardJson(names), entity);
                     for (Object entry : entries) custom.put((String) getId.invoke(entry), entry);
                     List<Object> updated = new ArrayList<>(custom.values());
@@ -219,7 +231,6 @@ public final class StockCardHook implements IXposedHookLoadPackage {
                             updated.add(card);
                         }
                     }
-                    SharedPreferences storage = (SharedPreferences) sharedPreferences.get(null);
                     List<?> current = (List<?>) displayed.get(param.thisObject);
                     if (current != null) {
                         Map<String, Object> nativeCards = new java.util.LinkedHashMap<>();

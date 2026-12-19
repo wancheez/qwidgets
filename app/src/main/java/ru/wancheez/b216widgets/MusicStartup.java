@@ -8,7 +8,6 @@ import android.content.SharedPreferences;
 import android.database.ContentObserver;
 import android.media.AudioManager;
 import android.os.Handler;
-import android.os.Looper;
 import android.os.PowerManager;
 import android.os.SystemClock;
 import android.provider.Settings;
@@ -22,7 +21,7 @@ final class MusicStartup extends BroadcastReceiver {
     private final SharedPreferences prefs;
     private final StockPlayback player;
     private final SourceCheck source;
-    private final Handler main = new Handler(Looper.getMainLooper());
+    private final Handler worker;
     private final Executor reads = Executors.newSingleThreadExecutor();
     private final Autoplay cycle = new Autoplay();
     private final Runnable launch = this::launch;
@@ -32,7 +31,9 @@ final class MusicStartup extends BroadcastReceiver {
     private boolean sleeping;
     private int revision;
 
-    MusicStartup(Context app, SharedPreferences prefs, StockPlayback player, StockSources sources, SourceCheck source) {
+    MusicStartup(Context app, SharedPreferences prefs, StockPlayback player, StockSources sources, SourceCheck source,
+                 Handler worker) {
+        this.worker = worker;
         this.app = app;
         this.prefs = prefs;
         this.player = player;
@@ -51,8 +52,8 @@ final class MusicStartup extends BroadcastReceiver {
         IntentFilter events = new IntentFilter(Intent.ACTION_SCREEN_OFF);
         events.addAction(Intent.ACTION_SCREEN_ON);
         events.addAction(Intent.ACTION_SHUTDOWN);
-        app.registerReceiver(this, events, Context.RECEIVER_NOT_EXPORTED);
-        app.getContentResolver().registerContentObserver(MusicProvider.URI, false, new ContentObserver(main) {
+        app.registerReceiver(this, events, null, worker, Context.RECEIVER_NOT_EXPORTED);
+        app.getContentResolver().registerContentObserver(MusicProvider.URI, false, new ContentObserver(worker) {
             @Override public void onChange(boolean selfChange) { refresh(); }
         });
         refresh();
@@ -68,9 +69,9 @@ final class MusicStartup extends BroadcastReceiver {
 
     void cancel() {
         target = null;
-        main.removeCallbacks(reconnect);
+        worker.removeCallbacks(reconnect);
         cycle.cancel();
-        main.removeCallbacks(launch);
+        worker.removeCallbacks(launch);
     }
 
     @Override public void onReceive(Context context, Intent intent) {
@@ -89,12 +90,12 @@ final class MusicStartup extends BroadcastReceiver {
     }
 
     private void refresh() {
-        main.removeCallbacks(launch);
+        worker.removeCallbacks(launch);
         int request = ++revision;
         reads.execute(() -> {
             try {
                 MusicOptions options = MusicProvider.read(app);
-                main.post(() -> {
+                worker.post(() -> {
                     if (request != revision) return;
                     player.options = options;
                     if (restoring() && sources != null) {
@@ -111,10 +112,10 @@ final class MusicStartup extends BroadcastReceiver {
                         return;
                     }
                     StockPlayback.log("autoplay scheduled " + delay + " ms");
-                    main.postDelayed(launch, delay);
+                    worker.postDelayed(launch, delay);
                 });
             } catch (RuntimeException failure) {
-                main.post(() -> { if (request == revision) cancel(); });
+                worker.post(() -> { if (request == revision) cancel(); });
                 StockPlayback.log("settings unavailable " + failure.getClass().getSimpleName());
             }
         });
@@ -126,14 +127,14 @@ final class MusicStartup extends BroadcastReceiver {
 
     void bluetoothConnected() {
         if (!restoring() || target == null || sources.isBluetooth(target)) return;
-        main.removeCallbacks(reconnect);
-        main.postDelayed(reconnect, 600);
+        worker.removeCallbacks(reconnect);
+        worker.postDelayed(reconnect, 600);
     }
 
     private boolean idle() {
         AudioManager audio = app.getSystemService(AudioManager.class);
         return interactive() && !audio.isMusicActive() && audio.getMode() == AudioManager.MODE_NORMAL
-                && !player.busy();
+                && !player.busy() && !player.superseded();
     }
 
     private void restore(boolean bluetoothOnly) {
@@ -157,7 +158,7 @@ final class MusicStartup extends BroadcastReceiver {
             if (target != null) {
                 String id = sources.appId(target);
                 if (id == null) return; // Native source owns its play policy.
-                restore(false);
+                sources.activate(target);
                 player.autoplay(id);
             } else if (source.allowed()) {
                 player.autoplay(player.preferred());

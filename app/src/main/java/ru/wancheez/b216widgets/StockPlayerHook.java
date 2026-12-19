@@ -2,6 +2,7 @@ package ru.wancheez.b216widgets;
 
 import android.content.Context;
 import android.graphics.Rect;
+import android.graphics.drawable.Drawable;
 import android.media.session.MediaController;
 import android.view.MotionEvent;
 import android.view.ViewConfiguration;
@@ -11,7 +12,6 @@ import android.os.Looper;
 import android.view.View;
 import android.widget.ImageView;
 import android.widget.TextView;
-import android.widget.Toast;
 import de.robv.android.xposed.XC_MethodHook;
 import de.robv.android.xposed.XposedBridge;
 import java.lang.reflect.Constructor;
@@ -30,11 +30,11 @@ final class StockPlayerHook {
     private final Map<String, Object> entries = new LinkedHashMap<>();
     private final Map<View, Boolean> forced = new WeakHashMap<>();
     private final Class<?> continuation;
-    private final Method context, flow, value, source;
+    private final Method context, flow, value, source, sourcePkg, packageId;
     private final Field instance;
-    private static StockPlayback playback;
+    private static volatile StockPlayback playback;
 
-    static StockPlayback widgetPlayer(Context context) {
+    static synchronized StockPlayback widgetPlayer(Context context) {
         if (playback == null) playback = new StockPlayback(context);
         return playback;
     }
@@ -63,6 +63,8 @@ final class StockPlayerHook {
         instance = vm.getField("INSTANCE");
         flow = vm.getMethod("getCardUiState");
         value = loader.loadClass("kotlinx.coroutines.flow.StateFlow").getMethod("getValue");
+        sourcePkg = type("model.SourceModel").getMethod("getPkg");
+        packageId = type("enums.PKG").getMethod("getPackageName");
         source = type("ui.CardUiState").getMethod("getSourceModel");
     }
 
@@ -109,7 +111,7 @@ final class StockPlayerHook {
                 android.app.Application.class), false, p -> {
             Context app = (Context) p.args[0];
             if (!"com.tinnove.launcher".equals(app.getPackageName())) return;
-            widgetPlayer(app).installStartup(sourceRegistry(), () -> {
+            widgetPlayer(app).installStartup(this::sourceRegistry, () -> {
                 Object pkg = getPkg.invoke(currentSource());
                 if (empty.isInstance(pkg) || other.isInstance(pkg)) return true;
                 String id = (String) name.invoke(pkg);
@@ -122,9 +124,7 @@ final class StockPlayerHook {
         try {
             StockSources registry = new StockSources(loader, BASE, entries);
             hook(registry.activation(), false, p -> {
-                if (registry.isBluetooth(p.args[0])) main.post(() -> {
-                    if (playback != null) playback.bluetoothConnected();
-                });
+                if (registry.isBluetooth(p.args[0]) && playback != null) playback.bluetoothConnected();
             });
             return registry;
         } catch (ReflectiveOperationException | LinkageError | RuntimeException e) {
@@ -146,14 +146,8 @@ final class StockPlayerHook {
             Object media = p.getResult();
             if (media == null) return;
             int status = (int) state.invoke(media);
-            String pkg = (String) packageName.invoke(p.args[0]);
-            main.post(() -> {
-                try {
-                    player().state(pkg, status);
-                } catch (Exception | LinkageError failure) {
-                    StockPlayback.log("remember player failed " + failure.getClass().getSimpleName());
-                }
-            });
+            StockPlayback current = playback;
+            if (current != null) current.observe(p.args[0], packageName, status);
         });
     }
 
@@ -170,7 +164,7 @@ final class StockPlayerHook {
         Object raw = unwrap.invoke(controller);
         if (!(raw instanceof MediaController)) return null;
         MediaController session = (MediaController) raw;
-        String id = session.getPackageName();
+        String id = (String) packageId.invoke(sourcePkg.invoke(sourceModel));
         return id != null && MediaPackages.PLAYERS.contains(id) ? session : null;
     }
 
@@ -197,16 +191,33 @@ final class StockPlayerHook {
         hook(panel.getMethod("onClick", View.class), true, p -> {
             View button = (View) p.args[0];
             if (button != toggle.invoke(p.thisObject)) return;
-            player().cancel();
-            if (Boolean.TRUE.equals(button.getTag())) return; // OEM pause
+            if (Boolean.TRUE.equals(button.getTag())) {
+                player().cancel();
+                return; // OEM pause
+            }
             Object current = currentSource();
             Object pkg = getPkg.invoke(current);
             String id = (String) name.invoke(pkg);
             boolean ours = id != null && MediaPackages.PLAYERS.contains(id);
             if (ours || empty.isInstance(pkg) || Boolean.TRUE.equals(forced.get(button))
                     || !(boolean) hasData.invoke(current)) {
-                if (player().start(ours && (boolean) hasData.invoke(current) ? id : null)) p.setResult(null);
+                Object ownerPanel = p.thisObject;
+                java.lang.reflect.Member click = p.method;
+                Runnable fallback = () -> {
+                    try {
+                        if (button.isAttachedToWindow() && current == currentSource()
+                                && !Boolean.TRUE.equals(button.getTag()))
+                            XposedBridge.invokeOriginalMethod(click, ownerPanel, new Object[]{button});
+                    } catch (Throwable failure) {
+                        StockPlayback.log("native play unavailable " + failure);
+                    }
+                };
+                if (player().start(ours && (boolean) hasData.invoke(current) ? id : null, fallback)) {
+                    p.setResult(null);
+                    return;
+                }
             }
+            player().cancel();
         });
     }
 
@@ -282,9 +293,31 @@ final class StockPlayerHook {
         return null;
     }
 
-    private static void applyAppIcon(ImageView image, String id)
-            throws android.content.pm.PackageManager.NameNotFoundException {
-        image.setImageDrawable(AppShortcuts.icon(image.getContext(), id, null));
+    private final Map<ImageView, String> pendingIcons = new WeakHashMap<>();
+
+    private void applyAppIcon(ImageView image, String id) {
+        if (id == null || !MediaPackages.PLAYERS.contains(id)) {
+            pendingIcons.remove(image);
+            return;
+        }
+        Drawable cached = AppShortcuts.cachedIcon(image.getContext(), id);
+        if (cached != null) {
+            pendingIcons.remove(image);
+            image.setImageDrawable(cached);
+            return;
+        }
+        if (id.equals(pendingIcons.put(image, id))) return;
+        Context app = image.getContext().getApplicationContext();
+        AppShortcuts.loader.execute(() -> {
+            try {
+                Drawable icon = AppShortcuts.icon(app, id, null);
+                main.post(() -> {
+                    if (pendingIcons.remove(image, id)) image.setImageDrawable(icon);
+                });
+            } catch (android.content.pm.PackageManager.NameNotFoundException | RuntimeException missing) {
+                main.post(() -> pendingIcons.remove(image, id));
+            }
+        });
     }
 
     private void sourceIcon() throws ReflectiveOperationException {
@@ -302,7 +335,6 @@ final class StockPlayerHook {
         // The launcher resets the icon on both source and enabled-state changes.
         hook(collector.getDeclaredMethod("emit", pair, continuation), false, p -> {
             String id = (String) name.invoke(first.invoke(p.args[0]));
-            if (id == null || !MediaPackages.PLAYERS.contains(id)) return;
             Object target = owner.get(p.thisObject);
             applyAppIcon((ImageView) icon.invoke(target, binding.get(target)), id);
         });
@@ -318,7 +350,6 @@ final class StockPlayerHook {
         Method itemPkg = state.getMethod("getPkg");
         Method actionPkg = action.getMethod("getPkg");
         Method enabled = action.getMethod("getEnable");
-        Method sourcePkg = type("model.SourceModel").getMethod("getPkg");
         Method name = pkg.getMethod("getPackageName");
         Field unit = loader.loadClass("kotlin.Unit").getField("INSTANCE");
         Class<?> binder = type("widget.source.BaseSourcePanel$createSourceAdapter$2");
@@ -332,34 +363,33 @@ final class StockPlayerHook {
 
         hook(binder.getDeclaredMethod("invoke", binding, state), false, p -> {
             String id = entry(itemPkg.invoke(p.args[1]));
-            if (id == null) return;
             Object target = owner.get(p.thisObject);
-            TextView text = (TextView) label.invoke(target, p.args[0]);
-            text.setText(MediaPackages.label(id));
-            ImageView image = (ImageView) icon.invoke(target, p.args[0]);
-            applyAppIcon(image, id);
+            applyAppIcon((ImageView) icon.invoke(target, p.args[0]), id);
+            if (id != null) {
+                TextView text = (TextView) label.invoke(target, p.args[0]);
+                text.setText(MediaPackages.label(id));
+            }
         });
         hook(type("ui.AbsViewModel").getDeclaredMethod("doAction", type("ui.UiAction"), continuation),
                 true, p -> {
             if (!action.isInstance(p.args[0])) return;
-            player().cancel();
             Object selected = actionPkg.invoke(p.args[0]);
             String id = entry(selected);
             if (id == null) {
+                player().cancel();
                 if ((boolean) enabled.invoke(p.args[0])) player().rememberNative(selected);
                 return;
             }
-            StockPlayback.log("selected " + id);
             p.setResult(unit.get(null));
-            if (!player().select(id)) Toast.makeText((Context) context.invoke(null),
-                    "Не удалось запустить " + MediaPackages.label(id), Toast.LENGTH_SHORT).show();
+            player().select(id);
         });
         hook(card.getMethod("getSourceStateList"), false, p -> {
-            if (available().isEmpty()) return;
+            List<String> installed = available();
+            if (installed.isEmpty()) return;
             Object current = sourcePkg.invoke(source.invoke(p.thisObject));
             String selected = (String) name.invoke(current);
             List<Object> rows = new ArrayList<>();
-            for (String id : available()) {
+            for (String id : installed) {
                 rows.add(item.newInstance(entries.get(id), id.equals(selected), true, true));
             }
             rows.addAll((List<?>) p.getResult());

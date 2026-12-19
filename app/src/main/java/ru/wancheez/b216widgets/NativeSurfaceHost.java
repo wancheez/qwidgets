@@ -8,6 +8,7 @@ import android.content.IntentFilter;
 import android.graphics.Bitmap;
 import android.graphics.Canvas;
 import android.graphics.Color;
+import android.graphics.Picture;
 import android.os.Binder;
 import android.os.Bundle;
 import android.os.Handler;
@@ -25,6 +26,8 @@ import de.robv.android.xposed.XposedHelpers;
 import de.robv.android.xposed.callbacks.XC_LoadPackage;
 import java.util.HashMap;
 import java.util.Map;
+import java.util.concurrent.Executor;
+import java.util.concurrent.Executors;
 
 /** Authenticated surface transport and taps to the original native controls. */
 final class NativeSurfaceHost {
@@ -33,6 +36,7 @@ final class NativeSurfaceHost {
     static final String PERMISSION = "android.permission.INTERNAL_SYSTEM_WINDOW";
     static final int READY = 1, ERROR = 2, RESIZE = 3, CLOSE = 4, TAP = 5, ARTWORK = 6, THEME = 7, CABIN = 8;
     static final int PAUSE = 9, RESUME = 10;
+    private static final Executor ART = Executors.newSingleThreadExecutor();
     private static final Handler MAIN = new Handler(Looper.getMainLooper());
     private static final Map<IBinder, Session> SESSIONS = new HashMap<>();
     static void log(String message) { XposedBridge.log("B216Native: " + message); }
@@ -89,13 +93,41 @@ final class NativeSurfaceHost {
             callback.transact(ERROR, data, null, IBinder.FLAG_ONEWAY);
         } catch (RemoteException ignored) { } finally { data.recycle(); }
     }
+    /** Only the artwork executor accesses the pixels. */
+    static final class Frames {
+        final int width, height;
+        private Bitmap buffer, last;
+
+        Frames(int width, int height) {
+            this.width = width;
+            this.height = height;
+        }
+
+        Bitmap changedFrame(Picture commands) {
+            Bitmap pixels;
+            if (commands.requiresHardwareAcceleration()) {
+                pixels = Bitmap.createBitmap(commands, width, height, Bitmap.Config.ARGB_8888);
+            } else {
+                if (buffer == null) buffer = Bitmap.createBitmap(width, height, Bitmap.Config.ARGB_8888);
+                buffer.eraseColor(Color.TRANSPARENT);
+                new Canvas(buffer).drawPicture(commands);
+                pixels = buffer;
+            }
+            if (last != null && pixels.sameAs(last)) return null;
+            last = pixels.asShared();
+            return last;
+        }
+    }
+
     private static final class Session extends Binder implements IBinder.DeathRecipient {
         final Context context;
         final IBinder callback;
         final int launcherUid;
         SurfaceControlViewHost host;
         NativeControls controls;
-        Bitmap renderBuffer, lastFrame;
+        // Replacing the buffer invalidates work queued before pause, resize or teardown.
+        private volatile Frames frames;
+        private boolean drawing, dirty;
         final Runnable drawFrame = this::drawArtwork;
         private final android.view.ViewTreeObserver.OnDrawListener onDraw = () -> requestFrame(false);
         private long scheduledAt, lastDraw, animateUntil;
@@ -169,7 +201,11 @@ final class NativeSurfaceHost {
             }
             if (code == RESIZE) {
                 int w = data.readInt(), h = data.readInt();
-                if (dimensions(w, h)) MAIN.post(() -> { if (!closed && host != null) host.relayout(w, h); });
+                if (dimensions(w, h)) MAIN.post(() -> {
+                    if (closed || host == null) return;
+                    if (frames != null && (frames.width != w || frames.height != h)) frames = null;
+                    host.relayout(w, h);
+                });
                 return true;
             }
             return false;
@@ -178,6 +214,7 @@ final class NativeSurfaceHost {
         // for stock controls that update state without invalidating the hierarchy.
         private void requestFrame(boolean immediate) {
             if (closed || paused) return;
+            if (drawing) { dirty = true; return; }
             long now = SystemClock.uptimeMillis();
             scheduleFrame(immediate ? now : Math.max(now, lastDraw + (now < animateUntil ? 50 : 100)));
         }
@@ -191,44 +228,74 @@ final class NativeSurfaceHost {
 
         private void drawArtwork() {
             scheduledAt = 0;
-            lastDraw = SystemClock.uptimeMillis();
             if (closed || paused || controls == null) return;
+            if (drawing) { dirty = true; return; }
+            lastDraw = SystemClock.uptimeMillis();
             int width = controls.root.getWidth(), height = controls.root.getHeight();
+            if (!dimensions(width, height)) {
+                scheduleFrame(lastDraw + 2000);
+                return;
+            }
+            if (frames == null || frames.width != width || frames.height != height)
+                frames = new Frames(width, height);
+            Frames target = frames;
             try {
-                if (dimensions(width, height)) {
-                    if (renderBuffer == null || renderBuffer.getWidth() != width
-                            || renderBuffer.getHeight() != height) {
-                        renderBuffer = Bitmap.createBitmap(width, height, Bitmap.Config.ARGB_8888);
-                    }
-                    renderBuffer.eraseColor(Color.TRANSPARENT);
-                    controls.root.draw(new Canvas(renderBuffer));
-                    if (lastFrame == null || !renderBuffer.sameAs(lastFrame)) {
-                        Bitmap frame = renderBuffer.asShared();
-                        Parcel data = Parcel.obtain();
-                        try {
-                            data.writeInterfaceToken(TOKEN);
-                            data.writeTypedObject(frame, 0);
-                            callback.transact(ARTWORK, data, null, IBinder.FLAG_ONEWAY);
-                            lastFrame = frame;
-                        } finally {
-                            data.recycle();
-                        }
-                    }
-                }
-                long now = SystemClock.uptimeMillis();
-                scheduleFrame(now + (now < animateUntil ? 50 : 2000));
-            } catch (RemoteException failure) {
-                close();
+                // Android Views must only be traversed by their owning thread.
+                Picture commands = new Picture();
+                controls.root.draw(commands.beginRecording(width, height));
+                commands.endRecording();
+                drawing = true;
+                ART.execute(() -> render(target, commands));
             } catch (RuntimeException failure) {
-                log("artwork draw failed: " + android.util.Log.getStackTraceString(failure));
-                sendError(callback, "Artwork " + failure.getClass().getSimpleName());
+                drawing = false;
+                failArtwork(failure);
             }
         }
+
+        private void render(Frames target, Picture commands) {
+            try {
+                if (frames != target) return;
+                Bitmap frame = target.changedFrame(commands);
+                if (frame == null || frames != target) return;
+                Parcel data = Parcel.obtain();
+                try {
+                    data.writeInterfaceToken(TOKEN);
+                    data.writeTypedObject(frame, 0);
+                    if (frames == target) callback.transact(ARTWORK, data, null, IBinder.FLAG_ONEWAY);
+                } finally {
+                    data.recycle();
+                }
+            } catch (RemoteException failure) {
+                MAIN.post(this::close);
+            } catch (RuntimeException failure) {
+                MAIN.post(() -> { if (frames == target) failArtwork(failure); });
+            } finally {
+                MAIN.post(this::frameComplete);
+            }
+        }
+
+        private void frameComplete() {
+            drawing = false;
+            if (closed || paused) return;
+            if (dirty) {
+                dirty = false;
+                requestFrame(false);
+            } else {
+                long now = SystemClock.uptimeMillis();
+                scheduleFrame(now + (now < animateUntil ? 50 : 2000));
+            }
+        }
+
+        private void failArtwork(RuntimeException failure) {
+            log("artwork draw failed: " + android.util.Log.getStackTraceString(failure));
+            sendError(callback, "Artwork " + failure.getClass().getSimpleName());
+        }
+
         private void stopArtwork() {
             MAIN.removeCallbacks(drawFrame);
             scheduledAt = animateUntil = 0;
-            renderBuffer = null;
-            lastFrame = null;
+            frames = null;
+            dirty = false;
         }
         private void tap(float x, float y) {
             if (closed || paused || controls == null || !(x >= 0 && y >= 0

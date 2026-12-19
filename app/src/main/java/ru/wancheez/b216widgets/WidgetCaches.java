@@ -11,18 +11,31 @@ import android.util.LruCache;
 
 /** Process-local caches. Never keep a detached view as the key of a bitmap. */
 final class WidgetCaches implements ComponentCallbacks2 {
-    private static boolean installed, launcher;
+    // Local assets and app icons must not wait behind network timeouts.
+    static final java.util.concurrent.Executor local = java.util.concurrent.Executors.newSingleThreadExecutor();
+    private static final java.util.concurrent.atomic.AtomicBoolean installed = new java.util.concurrent.atomic.AtomicBoolean();
+    private static volatile boolean launcher;
     static final LruCache<Object, Bitmap> images = new LruCache<Object, Bitmap>(8 * 1024 * 1024) {
         @Override protected int sizeOf(Object key, Bitmap value) {
             return value.getAllocationByteCount();
         }
     };
 
-    static synchronized void install(Context context) {
-        if (installed) return;
+    static void install(Context context) {
+        if (!installed.compareAndSet(false, true)) return;
         Context app = context.getApplicationContext();
+        local.execute(() -> {
+            try {
+                register(app);
+            } catch (RuntimeException unavailable) {
+                installed.set(false);
+                android.util.Log.w("QWidgets", "cache registration failed", unavailable);
+            }
+        });
+    }
+
+    private static void register(Context app) {
         launcher = "com.tinnove.launcher".equals(app.getPackageName());
-        app.registerComponentCallbacks(new WidgetCaches());
         IntentFilter filter = new IntentFilter(Intent.ACTION_PACKAGE_ADDED);
         filter.addAction(Intent.ACTION_PACKAGE_REMOVED);
         filter.addAction(Intent.ACTION_PACKAGE_CHANGED);
@@ -33,7 +46,7 @@ final class WidgetCaches implements ComponentCallbacks2 {
                 AppShortcuts.invalidate();
             }
         }, filter, Context.RECEIVER_NOT_EXPORTED);
-        installed = true;
+        app.registerComponentCallbacks(new WidgetCaches());
     }
 
     @Override public void onConfigurationChanged(Configuration config) {

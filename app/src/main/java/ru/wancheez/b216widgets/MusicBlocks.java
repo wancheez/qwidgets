@@ -9,7 +9,6 @@ import java.util.concurrent.ThreadPoolExecutor;
 import java.util.concurrent.TimeUnit;
 import android.media.MediaMetadata;
 import android.media.session.MediaController;
-import android.media.session.MediaSessionManager;
 import android.media.session.PlaybackState;
 import android.view.View;
 import android.widget.ImageView;
@@ -23,9 +22,12 @@ import java.util.Map;
 import ru.wancheez.b216widgets.WidgetSpec.Kind;
 
 /** One session observer for all music cells in the launcher. */
-final class MusicBlocks extends MediaController.Callback implements MediaSessionManager.OnActiveSessionsChangedListener {
+final class MusicBlocks {
     private static MusicBlocks instance;
-    private final MediaSessionManager manager;
+    private final Context app;
+    private SessionObserver observer;
+    private String activePackage;
+    private MediaMetadata metadata;
     private final StockPlayback player;
     private final Map<View, Kind> cells = new LinkedHashMap<>();
     private MediaController active;
@@ -35,12 +37,12 @@ final class MusicBlocks extends MediaController.Callback implements MediaSession
     private final Object coverKey = new Object();
     private int coverVersion;
     private String track = "—";
-    private boolean playing, listening;
+    private boolean playing;
     private String sourceName;
 
     private MusicBlocks(Context app) {
         covers.allowCoreThreadTimeOut(true);
-        manager = app.getSystemService(MediaSessionManager.class);
+        this.app = app;
         player = StockPlayerHook.widgetPlayer(app);
     }
 
@@ -90,25 +92,17 @@ final class MusicBlocks extends MediaController.Callback implements MediaSession
         boolean firstOfKind = !cells.containsValue(kind);
         if (cells.put(view, kind) != null) return;
         render(view, kind);
-        if (cells.size() == 1) {
-            try {
-                manager.addOnActiveSessionsChangedListener(this, null);
-                listening = true;
-                onActiveSessionsChanged(manager.getActiveSessions(null));
-                return;
-            } catch (SecurityException unavailable) {
-                StockPlayback.log("widget sessions unavailable");
-            }
-        } else if (active != null && firstOfKind && (kind == Kind.cover || kind == Kind.track)) {
-            main.removeCallbacks(readMetadata);
-            main.post(readMetadata);
+        if (observer == null) {
+            observer = new SessionObserver(app, null, player::preferred, wantsMetadata(), this::show);
+        } else if (firstOfKind && (kind == Kind.cover || kind == Kind.track)) {
+            observer.metadata(true);
+            if (kind == Kind.cover && metadata != null) onMetadataChanged(metadata);
         }
     }
 
-    private final Runnable readMetadata = () -> {
-        if (active != null && (cells.containsValue(Kind.track) || cells.containsValue(Kind.cover)))
-            onMetadataChanged(active.getMetadata());
-    };
+    private boolean wantsMetadata() {
+        return cells.containsValue(Kind.track) || cells.containsValue(Kind.cover);
+    }
 
     private void detach(View view) {
         Kind kind = cells.remove(view);
@@ -120,51 +114,33 @@ final class MusicBlocks extends MediaController.Callback implements MediaSession
                 covers.getQueue().clear();
             }
         }
-        if (!cells.isEmpty()) return;
-        main.removeCallbacks(readMetadata);
-        if (listening) manager.removeOnActiveSessionsChangedListener(this);
-        listening = false;
-        if (active != null) active.unregisterCallback(this);
-        active = null;
-    }
-
-    @Override public void onActiveSessionsChanged(List<MediaController> sessions) {
-        if (cells.isEmpty()) return;
-        MediaController selected = null;
-        String preferred = player.preferred();
-        if (sessions != null) for (MediaController session : sessions) {
-            if (StockPlayback.playing(session)) {
-                selected = session;
-                break;
-            }
-            if (selected == null || session.getPackageName().equals(preferred)) selected = session;
-        }
-        if (active != null && selected != null && active.getSessionToken().equals(selected.getSessionToken()))
+        if (!cells.isEmpty()) {
+            if ((kind == Kind.cover || kind == Kind.track) && !wantsMetadata()) observer.metadata(false);
             return;
-        if (active != null) active.unregisterCallback(this);
-        coverVersion++;
-        active = selected;
-        if (active != null) active.registerCallback(this);
-        main.removeCallbacks(readMetadata);
-        if (active == null) onMetadataChanged(null);
-        else main.post(readMetadata);
-        playing = active != null && StockPlayback.playing(active);
-        String pkg = active == null ? preferred : active.getPackageName();
-        sourceName = pkg == null ? "Выбрать" : appName(pkg);
-        cells.forEach(this::render);
+        }
+        observer.close();
+        observer = null;
+        metadata = null;
+        active = null;
+        activePackage = null;
     }
 
-    private String appName(String pkg) {
-        if (MediaPackages.PLAYERS.contains(pkg)) return MediaPackages.label(pkg);
-        android.content.pm.PackageManager pm = cells.keySet().iterator().next().getContext().getPackageManager();
-        try {
-            return pm.getApplicationLabel(pm.getApplicationInfo(pkg, 0)).toString();
-        } catch (android.content.pm.PackageManager.NameNotFoundException missing) {
-            return pkg;
+    private void show(MediaController session, PlaybackState status, MediaMetadata data, String pkg, String name) {
+        boolean changed = active != session;
+        active = session;
+        activePackage = pkg;
+        if (!java.util.Objects.equals(sourceName, name)) {
+            sourceName = name;
+            cells.forEach((view, kind) -> { if (kind == Kind.source) render(view, kind); });
+        }
+        onPlaybackStateChanged(status);
+        if (changed || metadata != data || data == null && wantsMetadata() && !"—".equals(track)) {
+            metadata = data;
+            onMetadataChanged(data);
         }
     }
 
-    @Override public void onMetadataChanged(MediaMetadata data) {
+    private void onMetadataChanged(MediaMetadata data) {
         CharSequence title = data == null ? null : data.getDescription().getTitle();
         CharSequence artist = data == null ? null : data.getText(MediaMetadata.METADATA_KEY_ARTIST);
         if (artist == null && data != null) artist = data.getDescription().getSubtitle();
@@ -203,17 +179,13 @@ final class MusicBlocks extends MediaController.Callback implements MediaSession
         });
     }
 
-    @Override public void onPlaybackStateChanged(PlaybackState state) {
+    private void onPlaybackStateChanged(PlaybackState state) {
         boolean next = StockPlayback.playing(state);
         if (playing == next) return;
         playing = next;
         cells.forEach((view, kind) -> {
             if (kind == Kind.playPause) render(view, kind);
         });
-    }
-
-    @Override public void onSessionDestroyed() {
-        if (!cells.isEmpty()) onActiveSessionsChanged(manager.getActiveSessions(null));
     }
 
     private void render(View view, Kind kind) {
@@ -236,17 +208,21 @@ final class MusicBlocks extends MediaController.Callback implements MediaSession
     }
 
     static void openPlayer(Context context) {
-        try {
-            String pkg = instance.active == null ? instance.player.preferred() : instance.active.getPackageName();
-            android.content.Intent intent = pkg == null ? null : context.getPackageManager().getLaunchIntentForPackage(pkg);
-            if (intent != null) {
-                context.startActivity(intent.addFlags(android.content.Intent.FLAG_ACTIVITY_NEW_TASK));
-                return;
+        if (instance == null || instance.observer == null) return;
+        String pkg = instance.activePackage == null ? instance.player.preferred() : instance.activePackage;
+        Context app = instance.app;
+        instance.observer.execute(() -> {
+            try {
+                android.content.Intent intent = pkg == null ? null : app.getPackageManager().getLaunchIntentForPackage(pkg);
+                if (intent != null) {
+                    app.startActivity(intent.addFlags(android.content.Intent.FLAG_ACTIVITY_NEW_TASK));
+                    return;
+                }
+            } catch (RuntimeException unavailable) {
+                StockPlayback.log("cannot open current player");
             }
-        } catch (RuntimeException unavailable) {
-            StockPlayback.log("cannot open current player");
-        }
-        Toast.makeText(context, "Плеер недоступен", Toast.LENGTH_SHORT).show();
+            instance.main.post(() -> Toast.makeText(app, "Плеер недоступен", Toast.LENGTH_SHORT).show());
+        });
     }
 
     private void click(View view, Kind kind) {
@@ -263,9 +239,7 @@ final class MusicBlocks extends MediaController.Callback implements MediaSession
         } else if (active == null) {
             if (kind == Kind.playPause) player.start(null);
         } else if (kind == Kind.playPause) {
-            player.cancel();
-            if (StockPlayback.playing(active)) active.getTransportControls().pause();
-            else active.getTransportControls().play();
+            player.toggle(active);
         } else {
             player.skip(active, kind == Kind.nextTrack ? SkipPress.Direction.NEXT : SkipPress.Direction.PREVIOUS);
         }
