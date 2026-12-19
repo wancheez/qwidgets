@@ -26,14 +26,18 @@ final class MusicStartup extends BroadcastReceiver {
     private final Executor reads = Executors.newSingleThreadExecutor();
     private final Autoplay cycle = new Autoplay();
     private final Runnable launch = this::launch;
+    private final StockSources sources;
+    private final Runnable reconnect = () -> restore(true);
+    private Object target;
     private boolean sleeping;
     private int revision;
 
-    MusicStartup(Context app, SharedPreferences prefs, StockPlayback player, SourceCheck source) {
+    MusicStartup(Context app, SharedPreferences prefs, StockPlayback player, StockSources sources, SourceCheck source) {
         this.app = app;
         this.prefs = prefs;
         this.player = player;
         this.source = source;
+        this.sources = sources;
     }
 
     void install() {
@@ -63,6 +67,8 @@ final class MusicStartup extends BroadcastReceiver {
     }
 
     void cancel() {
+        target = null;
+        main.removeCallbacks(reconnect);
         cycle.cancel();
         main.removeCallbacks(launch);
     }
@@ -91,9 +97,17 @@ final class MusicStartup extends BroadcastReceiver {
                 main.post(() -> {
                     if (request != revision) return;
                     player.options = options;
+                    if (restoring() && sources != null) {
+                        try {
+                            target = sources.restoreTarget(app, prefs, player);
+                            restore(false);
+                        } catch (RuntimeException failure) {
+                            StockPlayback.log("source lookup failed " + failure);
+                        }
+                    }
                     long delay = cycle.remaining(options, SystemClock.elapsedRealtime());
                     if (delay < 0) {
-                        cancel();
+                        cycle.consumePlay();
                         return;
                     }
                     StockPlayback.log("autoplay scheduled " + delay + " ms");
@@ -106,16 +120,48 @@ final class MusicStartup extends BroadcastReceiver {
         });
     }
 
-    private void launch() {
-        cancel();
+    private boolean restoring() {
+        return cycle.restoring(player.options, SystemClock.elapsedRealtime());
+    }
+
+    void bluetoothConnected() {
+        if (!restoring() || target == null || sources.isBluetooth(target)) return;
+        main.removeCallbacks(reconnect);
+        main.postDelayed(reconnect, 600);
+    }
+
+    private boolean idle() {
+        AudioManager audio = app.getSystemService(AudioManager.class);
+        return interactive() && !audio.isMusicActive() && audio.getMode() == AudioManager.MODE_NORMAL
+                && !player.busy();
+    }
+
+    private void restore(boolean bluetoothOnly) {
         try {
-            AudioManager audio = app.getSystemService(AudioManager.class);
-            if (!interactive() || audio.isMusicActive() || audio.getMode() != AudioManager.MODE_NORMAL
-                    || !source.allowed()) {
-                StockPlayback.log("autoplay skipped: busy or native source");
+            if (target == null || !idle()) return;
+            if (bluetoothOnly && (!restoring() || !sources.isBluetooth(sources.current()))) return;
+            sources.activate(target);
+        } catch (Exception | LinkageError failure) {
+            StockPlayback.log("restore failed " + failure);
+        }
+    }
+
+    private void launch() {
+        cycle.consumePlay();
+        try {
+            if (!idle()) {
+                cancel();
+                StockPlayback.log("autoplay skipped: busy");
                 return;
             }
-            player.autoplay();
+            if (target != null) {
+                String id = sources.appId(target);
+                if (id == null) return; // Native source owns its play policy.
+                restore(false);
+                player.autoplay(id);
+            } else if (source.allowed()) {
+                player.autoplay(player.preferred());
+            }
         } catch (Exception | LinkageError failure) {
             StockPlayback.log("autoplay unavailable " + failure.getClass().getSimpleName());
         }

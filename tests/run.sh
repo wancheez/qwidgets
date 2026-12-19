@@ -6,8 +6,8 @@ tools=${B216_BUILD_TOOLS:-build/tools/android-14}
 platform=${ANDROID_JAR:-build/tools/android-34/android.jar}
 mkdir -p build/tests
 javac --release 11 -cp "$json:$platform" -d build/tests \
-    app/src/main/java/ru/wancheez/b216widgets/{ClusterMediaFilter,StableRelease,CardLayout,WidgetCatalog,WidgetSpec,WiperState,CabinReading,VehicleReadings,ClimateTheme,Navigation,MediaPackages,MusicOptions,Autoplay,SkipPress,WeatherForecast,WeatherCities,StockWeatherData}.java \
-    tests/{ClusterMediaTest,VehicleReadingsTest,StableReleaseTest,CardLayoutTest,WidgetCatalogTest,ClimateThemeTest,NavigationTest,MediaPackagesTest,AutoplayTest,StockWeatherTest}.java
+    app/src/main/java/ru/wancheez/b216widgets/{ClusterMediaFilter,StableRelease,CardLayout,WidgetCatalog,WidgetSpec,WiperState,CabinReading,VehicleReadings,ClimateTheme,Navigation,MediaPackages,MusicOptions,SourceChoice,CoverTransition,Autoplay,SkipPress,WeatherForecast,WeatherCities,StockWeatherData}.java \
+    tests/{ClusterMediaTest,VehicleReadingsTest,StableReleaseTest,CardLayoutTest,WidgetCatalogTest,ClimateThemeTest,NavigationTest,MediaPackagesTest,StockMusicTest,AutoplayTest,StockWeatherTest}.java
 java -ea -cp "build/tests:$json" ru.wancheez.b216widgets.StableReleaseTest
 java -ea -cp "build/tests:$json" ru.wancheez.b216widgets.ClusterMediaTest
 java -cp "build/tests:$json" ru.wancheez.b216widgets.CardLayoutTest
@@ -15,6 +15,7 @@ java -ea -cp "build/tests:$json" ru.wancheez.b216widgets.WidgetCatalogTest
 java -ea -cp build/tests ru.wancheez.b216widgets.VehicleReadingsTest
 java -cp build/tests ru.wancheez.b216widgets.MediaPackagesTest
 java -ea -cp build/tests ru.wancheez.b216widgets.AutoplayTest
+java -ea -cp build/tests ru.wancheez.b216widgets.StockMusicTest
 java -ea -cp build/tests ru.wancheez.b216widgets.NavigationTest
 java -ea -cp "build/tests:$platform" ru.wancheez.b216widgets.ClimateThemeTest
 "$tools/dexdump" -d Q05-B216-dump/dump/apk/com.wt.airconditioner/WT_AirConditioner.apk |

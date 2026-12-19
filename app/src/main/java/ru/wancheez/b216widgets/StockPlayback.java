@@ -19,7 +19,8 @@ final class StockPlayback {
     private final Context app;
     private final SharedPreferences prefs;
     private final MediaSessionManager manager;
-    private int generation;
+    private final SourceChoice selection = new SourceChoice();
+    private StockSources sources;
     private MediaController tracked;
     private final MediaController.Callback changes = new MediaController.Callback() {
         @Override public void onPlaybackStateChanged(PlaybackState state) {
@@ -46,10 +47,23 @@ final class StockPlayback {
         return AppShortcuts.players(app);
     }
 
-    void installStartup(MusicStartup.SourceCheck source) {
+    void installStartup(StockSources sources, MusicStartup.SourceCheck source) {
         if (startup != null) return;
-        startup = new MusicStartup(app, prefs, this, source);
+        this.sources = sources;
+        startup = new MusicStartup(app, prefs, this, sources, source);
         startup.install();
+    }
+
+    void bluetoothConnected() {
+        if (startup != null) startup.bluetoothConnected();
+    }
+
+    void rememberNative(Object pkg) throws ReflectiveOperationException {
+        if (sources != null) sources.remember(prefs, pkg);
+    }
+
+    private void confirm(String pkg) {
+        if (selection.confirmed(pkg) && sources != null) sources.confirm(pkg, prefs);
     }
 
     void syncPlaying() {
@@ -86,7 +100,10 @@ final class StockPlayback {
         if (pkg == null) return;
         boolean supported = MediaPackages.PLAYERS.contains(pkg);
         if (state == PlaybackState.STATE_PLAYING) {
-            if (supported) track(pkg);
+            if (supported) {
+                track(pkg);
+                confirm(pkg);
+            }
             if (supported && !pkg.equals(prefs.getString("last", null)))
                 prefs.edit().putString("last", pkg).apply();
             if (startup != null) {
@@ -104,8 +121,7 @@ final class StockPlayback {
     }
 
     // Never open an activity or queue retries on an unattended launch.
-    void autoplay() {
-        String pkg = preferred();
+    void autoplay(String pkg) {
         if (pkg == null) return;
         MediaController session = find(pkg, false);
         if (session != null) {
@@ -127,6 +143,13 @@ final class StockPlayback {
                 || state.getState() == PlaybackState.STATE_CONNECTING);
     }
 
+    boolean busy() {
+        for (MediaController session : manager.getActiveSessions(null)) {
+            if (playing(session)) return true;
+        }
+        return false;
+    }
+
     private MediaController find(String pkg, boolean explicit) {
         MediaController found = null;
         for (MediaController session : manager.getActiveSessions(null)) {
@@ -137,24 +160,47 @@ final class StockPlayback {
     }
 
     boolean start(String requested) {
+        return start(requested, false);
+    }
+
+    boolean select(String pkg) {
+        return start(pkg, true);
+    }
+
+    private boolean start(String requested, boolean manual) {
         try {
             cancel();
             String pkg = requested != null ? requested : preferred();
             if (pkg == null) return false;
-            int id = ++generation;
-            MediaController session = find(pkg, requested != null);
-            if (session != null && playing(session)) return requested != null;
-            if (session != null) {
+            boolean explicit = requested != null;
+            MediaController session = find(pkg, explicit);
+            int id = selection.begin(pkg, manual);
+            PlaybackState state = session == null ? null : session.getPlaybackState();
+            if (playing(state)) {
+                if (state.getState() == PlaybackState.STATE_PLAYING) {
+                    confirm(session.getPackageName());
+                    return explicit;
+                }
+                if (!manual) {
+                    selection.cancel();
+                    return explicit;
+                }
+            } else if (session != null) {
                 session.getTransportControls().play();
                 log("resume " + pkg);
+                if (!manual) {
+                    selection.cancel();
+                    return true;
+                }
             } else if (sendPlay(pkg)) {
                 log("media button " + pkg);
-                main.postDelayed(() -> retry(pkg, id, true, requested != null), 1800);
             } else {
-                open(pkg, id, requested != null);
+                return open(pkg, id, explicit);
             }
+            main.postDelayed(() -> retry(pkg, id, true, explicit, false), 1800);
             return true;
         } catch (RuntimeException failure) {
+            selection.cancel();
             log("play failed " + failure.getClass().getSimpleName());
             return false;
         }
@@ -202,37 +248,54 @@ final class StockPlayback {
         return false;
     }
 
-    private void open(String pkg, int id, boolean explicit) {
+    private boolean open(String pkg, int id, boolean explicit) {
         Intent intent = app.getPackageManager().getLaunchIntentForPackage(pkg);
         if (intent == null) {
-            Toast.makeText(app, "Плеер недоступен", Toast.LENGTH_SHORT).show();
-            return;
+            selection.cancel();
+            return false;
         }
         app.startActivity(intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK));
         log("opened " + pkg);
-        for (int delay : new int[]{500, 1400, 3000, 5500}) {
-            main.postDelayed(() -> retry(pkg, id, false, explicit), delay);
+        for (int delay : new int[]{500, 1400, 3000, 5500, 7000}) {
+            main.postDelayed(() -> retry(pkg, id, false, explicit, delay == 7000), delay);
         }
+        return true;
     }
 
-    private void retry(String pkg, int id, boolean allowOpen, boolean explicit) {
-        if (id != generation) return;
+    private void retry(String pkg, int id, boolean beforeOpen, boolean explicit, boolean last) {
+        if (!selection.pending(id)) return;
         try {
             MediaController session = find(pkg, explicit);
-            if (session != null) {
-                generation++;
-                if (!playing(session)) session.getTransportControls().play();
-            } else if (allowOpen) {
-                open(pkg, id, explicit);
+            PlaybackState state = session == null ? null : session.getPlaybackState();
+            if (state != null && state.getState() == PlaybackState.STATE_PLAYING) {
+                confirm(session.getPackageName());
+                selection.cancel();
+                return;
+            }
+            switch (selection.retry(id, beforeOpen, playing(state), session != null, last)) {
+                case OPEN:
+                    if (!open(pkg, id, explicit))
+                        Toast.makeText(app, "Плеер недоступен", Toast.LENGTH_SHORT).show();
+                    break;
+                case PLAY:
+                    session.getTransportControls().play();
+                    break;
+                case WAIT:
+                    if (beforeOpen) main.postDelayed(() -> retry(pkg, id, true, explicit, true), 4000);
+                    break;
+                case STOP:
+                    selection.cancel();
+                    log("no playback confirmation " + pkg);
+                    break;
             }
         } catch (RuntimeException failure) {
-            generation++;
+            selection.cancel();
             log("retry failed " + failure.getClass().getSimpleName());
         }
     }
 
     void cancel() {
-        generation++;
+        selection.cancel();
         if (startup != null) startup.cancel();
     }
 

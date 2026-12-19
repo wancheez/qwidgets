@@ -193,7 +193,7 @@ public final class SettingsActivity extends QWidgetsActivity {
                     dialog.dismiss();
                     render();
                 }).show());
-        line(content, "Для пустой карточки и автозапуска. Если приложение недоступно, выберем другой плеер.",
+        line(content, "«Последнее активное» запоминает выбор в штатном виджете, включая Bluetooth. Указанный плеер имеет приоритет при запуске.",
                 19, muted, false);
         line(content, "Автовоспроизведение", 27, ink, true);
         String[] modes = {"Выключено", "Если музыка играла до выключения", "Всегда"};

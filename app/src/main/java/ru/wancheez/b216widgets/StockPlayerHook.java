@@ -48,6 +48,7 @@ final class StockPlayerHook {
             hook.skipButtons();
             hook.sourceIcon();
             hook.startup();
+            StockCover.install(loader, BASE);
             StockPlayback.log("hooks ready");
         } catch (Exception | LinkageError failure) {
             StockPlayback.log("setup failed " + failure);
@@ -108,13 +109,28 @@ final class StockPlayerHook {
                 android.app.Application.class), false, p -> {
             Context app = (Context) p.args[0];
             if (!"com.tinnove.launcher".equals(app.getPackageName())) return;
-            widgetPlayer(app).installStartup(() -> {
+            widgetPlayer(app).installStartup(sourceRegistry(), () -> {
                 Object pkg = getPkg.invoke(currentSource());
                 if (empty.isInstance(pkg) || other.isInstance(pkg)) return true;
                 String id = (String) name.invoke(pkg);
                 return id != null && MediaPackages.PLAYERS.contains(id);
             });
         });
+    }
+
+    private StockSources sourceRegistry() {
+        try {
+            StockSources registry = new StockSources(loader, BASE, entries);
+            hook(registry.activation(), false, p -> {
+                if (registry.isBluetooth(p.args[0])) main.post(() -> {
+                    if (playback != null) playback.bluetoothConnected();
+                });
+            });
+            return registry;
+        } catch (ReflectiveOperationException | LinkageError | RuntimeException e) {
+            StockPlayback.log("source memory unavailable " + e);
+            return null;
+        }
     }
 
     private void observe() throws ReflectiveOperationException {
@@ -301,6 +317,7 @@ final class StockPlayerHook {
         Constructor<?> item = state.getConstructor(pkg, boolean.class, boolean.class, boolean.class);
         Method itemPkg = state.getMethod("getPkg");
         Method actionPkg = action.getMethod("getPkg");
+        Method enabled = action.getMethod("getEnable");
         Method sourcePkg = type("model.SourceModel").getMethod("getPkg");
         Method name = pkg.getMethod("getPackageName");
         Field unit = loader.loadClass("kotlin.Unit").getField("INSTANCE");
@@ -326,11 +343,15 @@ final class StockPlayerHook {
                 true, p -> {
             if (!action.isInstance(p.args[0])) return;
             player().cancel();
-            String id = entry(actionPkg.invoke(p.args[0]));
-            if (id == null) return;
+            Object selected = actionPkg.invoke(p.args[0]);
+            String id = entry(selected);
+            if (id == null) {
+                if ((boolean) enabled.invoke(p.args[0])) player().rememberNative(selected);
+                return;
+            }
             StockPlayback.log("selected " + id);
             p.setResult(unit.get(null));
-            if (!player().start(id)) Toast.makeText((Context) context.invoke(null),
+            if (!player().select(id)) Toast.makeText((Context) context.invoke(null),
                     "Не удалось запустить " + MediaPackages.label(id), Toast.LENGTH_SHORT).show();
         });
         hook(card.getMethod("getSourceStateList"), false, p -> {

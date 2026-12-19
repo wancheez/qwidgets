@@ -5,6 +5,7 @@ final class Autoplay {
     private boolean asleep;
     private boolean previous;
     private long since = -1;
+    private long restoreSince = -1;
 
     void boot(int boot, int handled, boolean interactive, boolean playing, long now) {
         asleep = !interactive;
@@ -25,10 +26,18 @@ final class Autoplay {
 
     private void begin(boolean playing, long now) {
         previous = playing;
-        since = now;
+        since = restoreSince = now;
     }
 
-    void cancel() { since = -1; }
+    void cancel() { since = restoreSince = -1; }
+
+    void consumePlay() { since = -1; }
+
+    // Let a late phone connection settle, but do not police later source changes.
+    boolean restoring(MusicOptions options, long now) {
+        long window = 15000L + (options.enabled(previous) ? options.seconds * 1000L : 0L);
+        return restoreSince >= 0 && now - restoreSince <= window;
+    }
 
     long remaining(MusicOptions options, long now) {
         if (since < 0 || !options.enabled(previous)) return -1;
