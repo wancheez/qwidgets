@@ -33,6 +33,7 @@ public final class StockCardHook implements IXposedHookLoadPackage {
     private volatile boolean ready;
 
     @Override public void handleLoadPackage(XC_LoadPackage.LoadPackageParam load) {
+        if (ru.q05local.stockcard.StockCardHook.installHost(load)) return;
         if (NativeControls.accepts(load)) { NativeSurfaceHost.install(load); return; }
         if (!LAUNCHER.equals(load.packageName)) return;
         try {
@@ -48,6 +49,7 @@ public final class StockCardHook implements IXposedHookLoadPackage {
             NavigationHook.install(load.classLoader);
             install(load.classLoader);
             installWeatherDragGuard(load.classLoader);
+            new ru.q05local.stockcard.StockCardHook().installLauncher(load.classLoader);
             ready = true;
             XposedBridge.log("B216StockCard: hooks ready");
         } catch (Exception | LinkageError failure) {
@@ -65,7 +67,8 @@ public final class StockCardHook implements IXposedHookLoadPackage {
                             android.view.View item = (android.view.View)
                                     XposedHelpers.getObjectField(param.args[0], "itemView");
                             if (item != null && (item.findViewWithTag(NativeSurfaceCard.class) != null
-                                    || item.findViewWithTag(WeatherCard.class) != null)) {
+                                    || item.findViewWithTag(WeatherCard.class) != null
+                                    || ru.q05local.stockcard.StockCardHook.holding(item))) {
                                 param.setResult(null);
                             }
                         }
@@ -272,6 +275,11 @@ public final class StockCardHook implements IXposedHookLoadPackage {
         labels.put(CardLayout.MUSIC, "Музыка QWidgets");
         labels.put(CardLayout.WEATHER, "Погода QWidgets");
         labels.put(CardLayout.COMFORT, "Комфорт QWidgets");
+        labels.put(CardLayout.ENERGY, "Энергия");
+        labels.put(CardLayout.PRESETS, "Память климата");
+        labels.put(CardLayout.WIPERS, "Дворники");
+        labels.put(CardLayout.Q05_NAV, "Яндекс Навигатор Q05");
+        labels.put(CardLayout.Q05_MEDIA, "Музыка Q05 с эквалайзером");
         labels.putAll(widgets);
         return WidgetCatalog.json(labels);
     }
@@ -303,20 +311,28 @@ public final class StockCardHook implements IXposedHookLoadPackage {
 
     private static Object cardView(Class<?> api, Context context, String id) {
         boolean preview = api.getName().endsWith("IServicePreviewCard");
+        String extension = CardLayout.ENERGY.equals(id) ? "energy"
+                : CardLayout.PRESETS.equals(id) ? "presets"
+                : CardLayout.WIPERS.equals(id) ? "wipers"
+                : CardLayout.COMFORT.equals(id) ? "comfort"
+                : CardLayout.Q05_NAV.equals(id) ? "navigator"
+                : CardLayout.Q05_MEDIA.equals(id) ? "media" : null;
         android.view.View content;
-        if (CardLayout.CLIMATE.equals(id)) content = new NativeSurfaceCard(context, preview);
+        if (extension != null) content = ru.q05local.stockcard.StockCardHook.card(context, extension, preview);
+        else if (CardLayout.CLIMATE.equals(id)) content = new NativeSurfaceCard(context, preview);
         else if (CardLayout.MUSIC.equals(id)) content = new MusicCard(context, preview);
         else if (CardLayout.WEATHER.equals(id)) content = new WeatherCard(context, preview);
         else if (CardLayout.COMFORT.equals(id)) content = new ComfortCard(context, preview);
         else content = new WidgetGrid(context, id, preview);
-        CardFrame view = new CardFrame(content, preview);
+        android.view.View view = extension == null ? new CardFrame(content, preview) : content;
         return Proxy.newProxyInstance(api.getClassLoader(), new Class<?>[] {api},
                 (proxy, method, args) -> {
                     switch (method.getName()) {
                         case "rootView": return view;
                         case "onSkinChange":
                         case "applyTheme":
-                            view.theme(args[0]);
+                            if (view instanceof CardFrame) ((CardFrame)view).theme(args[0]);
+                            else ru.q05local.stockcard.StockCardHook.refresh(view);
                             return null;
                         case "equals": return proxy == args[0];
                         case "hashCode": return System.identityHashCode(proxy);

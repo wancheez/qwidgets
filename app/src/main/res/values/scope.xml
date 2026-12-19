@@ -4,5 +4,9 @@
         <item>com.tinnove.systemservice</item>
         <item>com.wt.airconditioner</item>
         <item>com.wt.vehiclecenter</item>
+        <item>dev.q05.energy</item>
+        <item>com.android.systemui</item>
+        <item>com.wt.tinnovecoreservice</item>
+        <item>com.autopai.smart.sound.effect</item>
     </string-array>
 </resources>

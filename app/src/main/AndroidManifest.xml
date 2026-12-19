@@ -1,13 +1,27 @@
 <manifest xmlns:android="http://schemas.android.com/apk/res/android"
     package="ru.wancheez.b216widgets"
-    android:versionCode="22"
-    android:versionName="1.1.1">
+    android:versionCode="23"
+    android:versionName="1.2.0-experiment">
     <uses-sdk android:minSdkVersion="34" android:targetSdkVersion="34" />
     <uses-permission android:name="android.permission.INTERNET" />
     <uses-permission android:name="android.permission.REQUEST_INSTALL_PACKAGES" />
     <uses-permission android:name="android.permission.ACCESS_COARSE_LOCATION" />
     <uses-permission android:name="android.permission.ACCESS_FINE_LOCATION" />
+    <uses-permission android:name="android.permission.FOREGROUND_SERVICE" />
+    <uses-permission android:name="android.permission.FOREGROUND_SERVICE_SPECIAL_USE" />
+    <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
+    <permission android:name="ru.wancheez.b216widgets.permission.WHEEL" android:protectionLevel="signature" />
+    <uses-permission android:name="ru.wancheez.b216widgets.permission.WHEEL" />
+    <uses-permission android:name="android.permission.RECEIVE_BOOT_COMPLETED" />
     <queries>
+        <package android:name="dev.q05.energy" />
+        <package android:name="com.android.car" />
+        <package android:name="com.wt.vehiclecenter" />
+        <package android:name="com.tinnove.systemservice" />
+        <package android:name="local.maps.clusterbridge" />
+        <package android:name="local.maps.clusterbridge.toggle" />
+        <package android:name="com.wt.tinnovecoreservice" />
+        <package android:name="com.tinnove.launcher" />
         <intent>
             <action android:name="android.intent.action.MAIN" />
             <category android:name="android.intent.category.LAUNCHER" />
@@ -41,5 +55,28 @@
         <meta-data android:name="xposedminversion" android:value="93" />
         <meta-data android:name="xposeddescription" android:value="Навигация, музыка, климат и погода для B216" />
         <meta-data android:name="xposedscope" android:resource="@array/xposed_scope" />
+        <provider android:name="ru.q05local.washer.WasherProvider" android:authorities="ru.wancheez.b216widgets.wheel" android:exported="true" />
+        <receiver android:name="ru.q05local.keyprobe.WheelBoot" android:exported="false">
+            <intent-filter>
+                <action android:name="android.intent.action.BOOT_COMPLETED" />
+                <action android:name="android.intent.action.MY_PACKAGE_REPLACED" />
+            </intent-filter>
+        </receiver>
+        <service android:name="ru.q05local.keyprobe.RollerService" android:exported="false"
+            android:foregroundServiceType="specialUse">
+            <property android:name="android.app.PROPERTY_SPECIAL_USE_FGS_SUBTYPE"
+                android:value="B216 steering controls for navigation and cabin temperature" />
+        </service>
+        <receiver android:name="ru.q05local.washer.WasherService$Boot" android:exported="false">
+            <intent-filter>
+                <action android:name="android.intent.action.BOOT_COMPLETED" />
+                <action android:name="android.intent.action.MY_PACKAGE_REPLACED" />
+            </intent-filter>
+        </receiver>
+        <service android:name="ru.q05local.washer.WasherService" android:exported="false"
+            android:foregroundServiceType="specialUse">
+            <property android:name="android.app.PROPERTY_SPECIAL_USE_FGS_SUBTYPE"
+                android:value="B216 automatic cabin air recirculation during windshield washing" />
+        </service>
     </application>
 </manifest>
