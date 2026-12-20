@@ -25,6 +25,7 @@ final class MusicStartup extends BroadcastReceiver {
     private final Executor reads = Executors.newSingleThreadExecutor();
     private final Autoplay cycle = new Autoplay();
     private final Runnable launch = this::launch;
+    private final Runnable checkPlaying = this::checkPlaying;
     private final StockSources sources;
     private final Runnable reconnect = () -> restore(true);
     private Object target;
@@ -70,8 +71,20 @@ final class MusicStartup extends BroadcastReceiver {
     void cancel() {
         target = null;
         worker.removeCallbacks(reconnect);
+        worker.removeCallbacks(checkPlaying);
         cycle.cancel();
         worker.removeCallbacks(launch);
+    }
+
+    void playing(String pkg) {
+        boolean confirm = cycle.confirmPlaying(pkg, SystemClock.elapsedRealtime());
+        cancel();
+        if (confirm && sources != null && !sleeping && !player.superseded())
+            sources.confirm(pkg, prefs, false);
+    }
+
+    private void checkPlaying() {
+        if (!sleeping && !player.superseded()) player.syncPlaying();
     }
 
     @Override public void onReceive(Context context, Intent intent) {
@@ -91,6 +104,8 @@ final class MusicStartup extends BroadcastReceiver {
 
     private void refresh() {
         worker.removeCallbacks(launch);
+        worker.removeCallbacks(checkPlaying);
+        cycle.cancelConfirmation();
         int request = ++revision;
         reads.execute(() -> {
             try {
@@ -155,14 +170,16 @@ final class MusicStartup extends BroadcastReceiver {
                 StockPlayback.log("autoplay skipped: busy");
                 return;
             }
-            if (target != null) {
-                String id = sources.appId(target);
-                if (id == null) return; // Native source owns its play policy.
-                sources.activate(target);
-                player.autoplay(id);
-            } else if (source.allowed()) {
-                player.autoplay(player.preferred());
-            }
+            String id;
+            if (target != null) id = sources.appId(target);
+            else if (source.allowed()) id = player.preferred();
+            else return;
+            if (id == null || !player.autoplay(id) || player.superseded()) return;
+            cycle.sentPlay(id, SystemClock.elapsedRealtime());
+            // The first PLAYING callback can precede listener registration at boot.
+            // These fallback reads never send a transport command.
+            worker.postDelayed(checkPlaying, 1800);
+            worker.postDelayed(checkPlaying, 7000);
         } catch (Exception | LinkageError failure) {
             StockPlayback.log("autoplay unavailable " + failure.getClass().getSimpleName());
         }

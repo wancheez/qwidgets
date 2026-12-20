@@ -77,28 +77,33 @@ final class StockCover {
                 Object target = owner.get(p.thisObject);
                 ImageView view = (ImageView) cover.invoke(target, binding.get(target));
                 String id = (String) name.invoke(pkg.invoke(p.args[0]));
-                if (id == null || !MediaPackages.PLAYERS.contains(id)) {
-                    CoverTransition old = states.remove(view);
-                    if (old != null) WidgetCaches.images.remove(old);
-                    clear(view);
-                    return;
-                }
-                CoverTransition state = states.computeIfAbsent(view, unused -> new CoverTransition());
-                if (!state.begin(id)) {
-                    WidgetCaches.images.remove(state);
-                    clear(view);
-                } else if (!overlays.containsKey(view)) showPrevious(view, state);
-                if (overlays.containsKey(view)) {
-                    int request = state.revision();
-                    view.postDelayed(() -> finish(view, state, request, false), CoverTransition.TIMEOUT_MS);
-                }
+                begin(view, id);
             }
         });
     }
 
+    private void begin(ImageView view, String id) {
+        if (id == null || !MediaPackages.PLAYERS.contains(id)) {
+            CoverTransition old = states.remove(view);
+            if (old != null) WidgetCaches.images.remove(old);
+            clear(view);
+            return;
+        }
+        CoverTransition state = states.computeIfAbsent(view, unused -> new CoverTransition());
+        if (!state.begin(id)) {
+            WidgetCaches.images.remove(state);
+            clear(view);
+        } else if (!overlays.containsKey(view)) showPrevious(view, state);
+        if (overlays.containsKey(view)) {
+            int request = state.revision();
+            main.postDelayed(() -> finish(view, state, request, false), CoverTransition.TIMEOUT_MS);
+        }
+    }
+
     private void showPrevious(ImageView view, CoverTransition state) {
         Bitmap copy = WidgetCaches.images.get(state);
-        if (copy == null || !view.isShown()) return;
+        if (copy == null || copy.isRecycled() || copy.getConfig() == Bitmap.Config.HARDWARE
+                || !view.isShown()) return;
         BitmapDrawable frame = new BitmapDrawable(view.getResources(), copy);
         frame.setBounds(0, 0, view.getWidth(), view.getHeight());
         overlays.put(view, frame);
@@ -108,8 +113,12 @@ final class StockCover {
     private void finish(ImageView view, CoverTransition state, int request, boolean success) {
         if (states.get(view) != state || !state.finish(request, success)) return;
         clear(view);
-        WidgetCaches.images.remove(state);
-        if (!success) return;
+        if (!success) {
+            WidgetCaches.images.remove(state);
+            return;
+        }
+        // Keep the last complete frame for rapid skips within this source
+        // until its replacement is ready. begin() drops it on source change.
         // Record after Glide delivers the cover. The next track never waits for a snapshot.
         int w = view.getWidth(), h = view.getHeight();
         if (w <= 0 || h <= 0 || !view.isShown() || view.getDrawable() == null) return;
@@ -128,7 +137,10 @@ final class StockCover {
         WeakReference<ImageView> target = new WeakReference<>(view);
         frames.execute(() -> {
             try {
-                Bitmap copy = Bitmap.createBitmap(picture);
+                // The one-argument overload produces HARDWARE even for a software
+                // source. A launcher snapshot draws the overlay on a software Canvas.
+                Bitmap copy = Bitmap.createBitmap(picture, picture.getWidth(), picture.getHeight(),
+                        Bitmap.Config.ARGB_8888);
                 main.post(() -> {
                     ImageView current = target.get();
                     if (current != null && states.get(current) == state && state.revision() == revision)

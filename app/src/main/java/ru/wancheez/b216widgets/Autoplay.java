@@ -6,6 +6,8 @@ final class Autoplay {
     private boolean previous;
     private long since = -1;
     private long restoreSince = -1;
+    private String pendingSource;
+    private long confirmUntil;
 
     void boot(int boot, int handled, boolean interactive, boolean playing, long now) {
         asleep = !interactive;
@@ -29,7 +31,25 @@ final class Autoplay {
         since = restoreSince = now;
     }
 
-    void cancel() { since = restoreSince = -1; }
+    void cancel() {
+        since = restoreSince = -1;
+        cancelConfirmation();
+    }
+
+    void cancelConfirmation() { pendingSource = null; }
+
+    // A cold player can create its session after the launcher restores the card.
+    // Only the first PLAYING event after our own Play command may confirm it.
+    void sentPlay(String pkg, long now) {
+        pendingSource = pkg;
+        confirmUntil = now + 15000L;
+    }
+
+    boolean confirmPlaying(String pkg, long now) {
+        boolean matches = pendingSource != null && pendingSource.equals(pkg) && now <= confirmUntil;
+        cancelConfirmation();
+        return matches;
+    }
 
     void consumePlay() { since = -1; }
 

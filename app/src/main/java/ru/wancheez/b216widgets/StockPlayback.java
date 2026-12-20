@@ -96,7 +96,7 @@ final class StockPlayback {
     private void confirm(String pkg) {
         if (superseded() || !selection.confirmed(pkg)) return;
         worker.handler().removeCallbacksAndMessages(selection);
-        if (sources != null) sources.confirm(pkg, prefs);
+        if (sources != null) sources.confirm(pkg, prefs, true);
     }
 
     void syncPlaying() {
@@ -142,7 +142,7 @@ final class StockPlayback {
                 prefs.edit().putString("last", pkg).apply();
             }
             if (startup != null) {
-                startup.cancel();
+                startup.playing(pkg);
                 startup.state(supported);
             }
         } else if (startup != null && pkg.equals(last)
@@ -155,18 +155,20 @@ final class StockPlayback {
         return options.choose(last, available());
     }
 
-    // Never open an activity or queue retries on an unattended launch.
-    void autoplay(String pkg) {
-        if (pkg == null) return;
+    // Never open an activity or retry Play on an unattended launch.
+    boolean autoplay(String pkg) {
+        if (pkg == null) return false;
         MediaController session = find(pkg, false);
-        if (superseded()) return;
+        if (superseded()) return false;
         if (session != null) {
-            if (playing(session) || superseded()) return;
+            if (!pkg.equals(session.getPackageName()) || playing(session) || superseded()) return false;
             session.getTransportControls().play();
             log("autoplay session " + pkg);
-        } else {
-            log("autoplay media button " + pkg + " sent=" + sendPlay(pkg));
+            return true;
         }
+        boolean sent = sendPlay(pkg);
+        log("autoplay media button " + pkg + " sent=" + sent);
+        return sent;
     }
 
     static boolean playing(MediaController session) {

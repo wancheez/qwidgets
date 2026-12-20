@@ -70,18 +70,22 @@ final class StockSources {
         return apps.containsKey(id) ? id : null;
     }
 
-    void activate(Object pkg) throws ReflectiveOperationException {
-        if (pkg == null || key(pkg).equals(key(current()))) return;
+    boolean activate(Object pkg) throws ReflectiveOperationException {
+        if (pkg == null) return false;
+        Object previous = current();
+        if (previous != null && key(pkg).equals(key(previous))) return false;
         active.invoke(repo, pkg);
         StockPlayback.log("activated " + key(pkg));
+        return true;
     }
 
-    void confirm(String id, SharedPreferences prefs) {
+    void confirm(String id, SharedPreferences prefs, boolean manual) {
         try {
             Object pkg = apps.get(id);
             if (pkg == null) return;
-            remember(prefs, pkg);
-            activate(pkg);
+            if (manual) remember(prefs, pkg);
+            boolean changed = activate(pkg);
+            if (!manual) StockPlayback.log("autoplay source confirmed " + id + " changed=" + changed);
         } catch (ReflectiveOperationException | RuntimeException e) {
             StockPlayback.log("source confirmation failed " + e);
         }

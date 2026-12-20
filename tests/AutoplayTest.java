@@ -44,6 +44,30 @@ public final class AutoplayTest {
         assert cycle.remaining(always, 100) == -1;
         assert cycle.wake(true, 200);
         assert cycle.remaining(resume, 201) == 179999;
-        System.out.println("Autoplay selection, boot, wake, cancellation and delay passed");
+        // A preselected card alone must not claim the first audio session.
+        String lite = MediaPackages.LITE;
+        assert !cycle.confirmPlaying(lite, 220);
+        cycle.consumePlay();
+        cycle.sentPlay(lite, 300);
+        assert cycle.confirmPlaying(lite, 2100);
+        assert !cycle.confirmPlaying(lite, 7300);
+        assert cycle.remaining(always, 7300) == -1;
+
+        cycle.sentPlay(lite, 8000);
+        assert !cycle.confirmPlaying(MediaPackages.SPOTIFY, 8200);
+        assert !cycle.confirmPlaying(lite, 8400);
+        cycle.sentPlay(lite, 9000);
+        cycle.cancel(); // Manual source change before PLAYING.
+        assert !cycle.confirmPlaying(lite, 9500);
+        cycle.sentPlay(lite, 10000);
+        cycle.sleep();
+        assert cycle.wake(true, 10100);
+        assert !cycle.confirmPlaying(lite, 10300);
+        cycle.sentPlay(lite, 11000);
+        assert !cycle.confirmPlaying(lite, 26001);
+        cycle.sentPlay(lite, 27000);
+        cycle.cancelConfirmation(); // Settings changed while waiting for the session.
+        assert !cycle.confirmPlaying(lite, 27100);
+        System.out.println("Autoplay selection, boot, wake, cancellation, delay and confirmation passed");
     }
 }
