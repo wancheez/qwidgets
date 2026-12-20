@@ -1,11 +1,44 @@
 package ru.wancheez.b216widgets;
 
 import java.io.IOException;
+import java.util.Properties;
 import org.json.JSONArray;
 import org.json.JSONObject;
 
 public final class StableReleaseTest {
+    private static void rejectRollback(Properties info, String installed) {
+        try {
+            StableRelease.rollback(info, installed);
+            throw new AssertionError("Invalid rollback accepted: " + installed + " " + info);
+        } catch (IOException expected) { }
+    }
+
+    private static void testRollback() throws IOException {
+        String beta = "1.1.2-beta.4";
+        Properties info = new Properties();
+        info.setProperty("version", "1.1.1");
+        info.setProperty("size", "456000");
+        info.setProperty("sha256", "a".repeat(64));
+        StableRelease stable = StableRelease.rollback(info, beta);
+        assert stable.rollback() && !stable.prerelease && stable.url == null;
+        assert stable.version.equals("1.1.1") && stable.size == 456000;
+        assert stable.acceptsCode(beta, 26, 26);
+        assert !stable.acceptsCode(beta, 26, 22);
+        assert !stable.acceptsCode(beta, 26, 27);
+        assert !stable.acceptsCode("1.1.2", 26, 26);
+        for (String installed : new String[]{null, "—", "beta", "1.1.2", "1.1.0-beta.3"})
+            rejectRollback(info, installed);
+        for (String[] bad : new String[][]{{"version", "1.1.1-rc.2"}, {"version", "1.1.3"},
+                {"version", "v1.1.1"}, {"sha256", "bad"}, {"size", "-1"}, {"size", "67108865"},
+                {"size", "unknown"}}) {
+            Properties invalid = new Properties(info);
+            invalid.setProperty(bad[0], bad[1]);
+            rejectRollback(invalid, beta);
+        }
+    }
+
     public static void main(String[] args) throws Exception {
+        testRollback();
         String url = "https://github.com/wancheez/qwidgets/releases/download/v1.0.10/QWidgets-1.0.10.apk";
         JSONArray assets = new JSONArray()
                 .put(new JSONObject().put("browser_download_url", url).put("size", 1234))
@@ -13,6 +46,9 @@ public final class StableReleaseTest {
         JSONObject data = new JSONObject().put("tag_name", "v1.0.10").put("assets", assets)
                 .put("draft", false).put("prerelease", false).put("body", "Новости");
         StableRelease release = StableRelease.parse(data.toString(), "1.0.9", false);
+        assert !release.rollback() && release.acceptsCode("1.0.9-beta.1", 25, 26);
+        assert !release.acceptsCode("1.0.9-beta.1", 25, 25);
+        assert !release.acceptsCode("1.0.9-beta.1", 25, 24);
         assert release.notes.equals("Новости") && release.size == 1234 && release.url.equals(url);
         assert StableRelease.parse(data.toString(), "1.0.10", false) == null;
         assert StableRelease.parse(data.toString(), "1.1.0", false) == null;

@@ -11,9 +11,9 @@ final class Updates {
     private final SettingsActivity activity;
     private final SharedPreferences prefs;
     private final String version;
-    private UpdateDownload task;
-    private boolean foreground;
-    private boolean permissionRequested;
+    private volatile UpdateDownload task;
+    private volatile boolean foreground;
+    private StableRelease awaitingPermission;
     StableRelease release;
     String status = "Проверка ещё не выполнялась";
     boolean downloading;
@@ -63,9 +63,10 @@ final class Updates {
             status = prefs.getString("error", "");
             prefs.edit().remove("error").apply();
         }
-        if (permissionRequested) {
-            permissionRequested = false;
-            if (activity.getPackageManager().canRequestPackageInstalls()) download();
+        if (awaitingPermission != null) {
+            StableRelease selected = awaitingPermission;
+            awaitingPermission = null;
+            if (activity.getPackageManager().canRequestPackageInstalls()) download(selected);
             else status = "Разрешите установку из QWidgets и повторите попытку";
         } else if (automatic()) check(false);
     }
@@ -104,25 +105,50 @@ final class Updates {
         }, "QWidgets-check").start();
     }
 
-    void download() {
-        if (busy() || release == null) return;
+    void rollback() {
+        if (downloading || !StableRelease.previewInstalled(version)) return;
+        // An offline rollback must not wait for the startup check on GitHub.
+        if (task != null) task.cancel();
+        UpdateDownload request = new UpdateDownload();
+        task = request;
+        Context app = activity.getApplicationContext();
+        new Thread(() -> {
+            try {
+                StableRelease stable = UpdateDownload.bundled(app, version);
+                activity.runOnUiThread(() -> {
+                    if (task != request) return;
+                    status = "Для возврата доступна стабильная версия " + stable.version;
+                    complete();
+                    if (!foreground || activity.isFinishing()) return;
+                    new android.app.AlertDialog.Builder(activity)
+                            .setTitle("Вернуться к QWidgets " + stable.version + "?")
+                            .setMessage("Настройки и виджеты сохранятся. Предварительные обновления будут отключены.")
+                            .setNegativeButton("Отмена", null)
+                            .setPositiveButton("Установить", (dialog, which) -> download(stable))
+                            .show();
+                });
+            } catch (Exception failure) { failed(request, failure); }
+        }, "QWidgets-rollback").start();
+    }
+
+    void download(StableRelease selected) {
+        if (busy() || selected == null) return;
         if (!activity.getPackageManager().canRequestPackageInstalls()) {
             try {
-                permissionRequested = true;
+                awaitingPermission = selected;
                 activity.startActivity(new Intent(Settings.ACTION_MANAGE_UNKNOWN_APP_SOURCES,
                         Uri.parse("package:" + activity.getPackageName())));
             } catch (RuntimeException blocked) {
-                permissionRequested = false;
+                awaitingPermission = null;
                 status = "ГУ не позволяет открыть разрешение на установку приложений";
                 activity.render();
             }
             return;
         }
-        StableRelease selected = release;
         UpdateDownload request = new UpdateDownload();
         task = request;
         downloading = true;
-        status = "Загрузка…";
+        status = selected.rollback() ? "Подготовка стабильной версии…" : "Загрузка…";
         activity.render();
         Context app = activity.getApplicationContext();
         new Thread(() -> {
@@ -130,19 +156,19 @@ final class Updates {
                 PackageInstaller.Session session = request.prepare(app, selected, percent ->
                         activity.runOnUiThread(() -> {
                             if (task != request) return;
-                            status = percent == 100 ? "Проверяем APK…" : "Загрузка " + percent + "%";
+                            status = percent == 100 ? "Проверяем APK…"
+                                    : (selected.rollback() ? "Подготовка " : "Загрузка ") + percent + "%";
                             activity.progress(status);
                         }));
+                boolean install = task == request && foreground;
+                try {
+                    UpdateDownload.finish(app, session, install, selected.rollback());
+                } catch (RuntimeException blocked) {
+                    throw new java.io.IOException("Не удалось открыть установщик Android", blocked);
+                }
                 activity.runOnUiThread(() -> {
-                    boolean install = task == request && foreground;
-                    try {
-                        UpdateDownload.finish(app, session, install);
-                        if (task != request) return;
-                        status = install ? "APK проверен. Подтвердите установку в Android" : "Загрузка отменена";
-                    } catch (RuntimeException blocked) {
-                        if (task != request) return;
-                        status = "Не удалось открыть установщик Android";
-                    }
+                    if (task != request) return;
+                    status = install ? "APK проверен. Подтвердите установку в Android" : "Загрузка отменена";
                     complete();
                 });
             } catch (Exception failure) { failed(request, failure); }

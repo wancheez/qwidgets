@@ -1,6 +1,7 @@
 package ru.wancheez.b216widgets;
 
 import java.io.IOException;
+import java.util.Properties;
 import org.json.JSONArray;
 import org.json.JSONObject;
 
@@ -8,14 +9,44 @@ final class StableRelease {
     final String version, notes, url;
     final long size;
     final boolean prerelease;
+    final String bundledHash;
+    private static final long MAX_SIZE = 64L * 1024 * 1024;
     private static final String VERSION = "[0-9]+[.][0-9]+[.][0-9]+(?:-[0-9A-Za-z-]+(?:[.][0-9A-Za-z-]+)*)?";
 
-    private StableRelease(String version, String notes, String url, long size, boolean prerelease) {
+    private StableRelease(String version, String notes, String url, long size, boolean prerelease, String bundledHash) {
         this.version = version;
         this.notes = notes;
         this.url = url;
         this.size = size;
         this.prerelease = prerelease;
+        this.bundledHash = bundledHash;
+    }
+
+    static boolean previewInstalled(String version) {
+        return version != null && version.contains("-") && version.matches(VERSION);
+    }
+
+    // Only the signed app's own assets can supply a same-code replacement.
+    static StableRelease rollback(Properties info, String installed) throws IOException {
+        String version = info.getProperty("version", "");
+        String hash = info.getProperty("sha256", "");
+        long size;
+        try {
+            size = Long.parseLong(info.getProperty("size", ""));
+        } catch (NumberFormatException invalid) {
+            throw new IOException("Неизвестный размер стабильной сборки");
+        }
+        if (!previewInstalled(installed) || !version.matches(VERSION) || version.contains("-")
+                || !newer(installed, version) || size <= 0 || size > MAX_SIZE || !hash.matches("[a-f0-9]{64}"))
+            throw new IOException("Нет подходящей стабильной сборки для отката");
+        return new StableRelease(version, "", null, size, false, hash);
+    }
+
+    boolean rollback() { return bundledHash != null; }
+
+    boolean acceptsCode(String installed, long currentCode, long nextCode) {
+        if (!rollback()) return nextCode > currentCode;
+        return previewInstalled(installed) && newer(installed, version) && nextCode == currentCode;
     }
 
     private static int comparePart(String a, String b) {
@@ -91,8 +122,9 @@ final class StableRelease {
             if (link.equals(url)) size = file.getLong("size");
             if (link.equals(url + ".sha256")) checksum = true;
         }
-        if (!checksum || size <= 0 || size > 64L * 1024 * 1024)
+        if (!checksum || size <= 0 || size > MAX_SIZE)
             throw new IOException("Проверьте APK и файл SHA-256 в релизе");
-        return new StableRelease(version, data.optString("body", "").trim(), url, size, data.getBoolean("prerelease") || version.contains("-"));
+        return new StableRelease(version, data.optString("body", "").trim(), url, size,
+                data.getBoolean("prerelease") || version.contains("-"), null);
     }
 }

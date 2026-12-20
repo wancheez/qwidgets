@@ -7,6 +7,7 @@ import android.content.pm.PackageInstaller;
 import android.widget.Toast;
 
 public final class InstallResult extends BroadcastReceiver {
+    static final String RESTORE_PREVIEWS = "ru.wancheez.b216widgets.RESTORE_PREVIEWS";
     @Override public void onReceive(Context context, Intent intent) {
         int status = intent.getIntExtra(PackageInstaller.EXTRA_STATUS, PackageInstaller.STATUS_FAILURE);
         if (status == PackageInstaller.STATUS_SUCCESS) return;
@@ -23,7 +24,9 @@ public final class InstallResult extends BroadcastReceiver {
         }
         String message = status == PackageInstaller.STATUS_FAILURE_ABORTED
                 ? "Установка отменена" : "Android не установил обновление. Код " + status;
-        context.getSharedPreferences("updates", 0).edit().putString("error", message).apply();
+        android.content.SharedPreferences.Editor prefs = context.getSharedPreferences("updates", 0).edit();
+        if (intent.getBooleanExtra(RESTORE_PREVIEWS, false)) prefs.putBoolean("previews", true);
+        prefs.putString("error", message).apply();
         Toast.makeText(context, message, Toast.LENGTH_LONG).show();
     }
 }

@@ -93,13 +93,16 @@ public final class SettingsActivity extends QWidgetsActivity {
         if (!updates.downloading) {
             action(content, "Предварительные версии   ·   " + (updates.previews() ? "Вкл" : "Выкл"),
                     updates.previews(), v -> updates.togglePreviews());
-            if (updates.previews()) line(content, "Тестовые сборки могут работать нестабильно. "
-                    + "Отключение не вернёт предыдущую версию.", 18, muted, false);
+            if (StableRelease.previewInstalled(version)) {
+                action(content, "Вернуться к стабильной версии", false, v -> updates.rollback());
+            } else if (updates.previews()) {
+                line(content, "Тестовые сборки могут работать нестабильно.", 18, muted, false);
+            }
         }
         if (updates.downloading) action(content, "Отменить загрузку", false, v -> updates.cancel());
         if (!updates.busy()) {
             action(content, "Проверить обновления", false, v -> updates.check(true));
-            if (release != null) action(content, "Скачать и установить", true, v -> updates.download());
+            if (release != null) action(content, "Скачать и установить", true, v -> updates.download(release));
         }
         if (release != null && !release.notes.isEmpty()) {
             line(content, "Что нового", 24, ink, true);
