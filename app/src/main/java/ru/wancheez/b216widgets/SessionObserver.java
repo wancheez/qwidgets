@@ -95,10 +95,10 @@ final class SessionObserver {
                 String id = candidate.getPackageName();
                 if (fixed != null && !fixed.equals(id)) continue;
                 PlaybackState status = candidate.getPlaybackState();
-                boolean playing = status != null && (status.getState() == PlaybackState.STATE_PLAYING
-                        || status.getState() == PlaybackState.STATE_BUFFERING
-                        || status.getState() == PlaybackState.STATE_CONNECTING);
-                if (playing || next == null || id.equals(fallback)) {
+                boolean playing = status != null && status.getState() == PlaybackState.STATE_PLAYING;
+                // A new player may be connecting while the previous one is still audible.
+                if (playing || next == null || (!StockPlayback.playing(selected)
+                        && (StockPlayback.playing(status) || id.equals(fallback)))) {
                     next = candidate;
                     selected = status;
                 }

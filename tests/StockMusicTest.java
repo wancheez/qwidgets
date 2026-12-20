@@ -41,26 +41,44 @@ public final class StockMusicTest {
         assert !cycle.restoring(delayed, 82000);
 
         SourceChoice choice = new SourceChoice();
-        int id = choice.begin(spotify, true);
-        assert !choice.confirmed("local");
+        // A source tap never takes the fullscreen or second Play paths.
+        int id = choice.begin(spotify, true, 1000);
+        assert choice.switchingTo(spotify) && !choice.switchingTo(yandex);
+        assert !choice.confirmed(yandex, 1200);
+        assert choice.pending(id);
+        assert choice.remaining(2800) == 4200;
+        assert choice.retry(id, true, false, false, false) == STOP;
+        assert choice.retry(id, false, false, true, false) == STOP;
+        assert choice.confirmed(spotify, 6999);
+        assert !choice.pending(id);
+        assert !choice.confirmed(spotify, 6999);
+
+        id = choice.begin(spotify, true, 10000);
+        assert choice.expired(16000);
+        assert choice.remaining(16500) == 0;
+        assert !choice.confirmed(spotify, 16000);
+        assert !choice.pending(id);
+        id = choice.begin(spotify, true, 20000);
+        choice.cancel();
+        assert !choice.pending(id);
+        assert !choice.confirmed(spotify, 21000);
+        id = choice.begin(spotify, true, 23000);
+        choice.begin(yandex, true, 24000);
+        assert !choice.pending(id);
+        assert !choice.confirmed(spotify, 24500);
+        assert choice.confirmed(yandex, 25000);
+
+        // A direct press of Play retains its existing launch policy.
+        id = choice.begin(spotify, false, 30000);
         assert choice.retry(id, true, false, true, false) == OPEN;
         assert choice.retry(id, false, false, false, false) == WAIT;
         assert choice.retry(id, false, false, true, false) == PLAY;
         assert choice.retry(id, false, false, true, false) == WAIT;
-        assert choice.confirmed(spotify);
+        assert !choice.confirmed(spotify, 31000);
         assert !choice.pending(id);
-        id = choice.begin(spotify, true);
+        id = choice.begin(spotify, false, 32000);
         assert choice.retry(id, true, true, true, false) == WAIT;
         assert choice.retry(id, true, true, true, true) == STOP;
-        choice.cancel();
-        assert !choice.confirmed(spotify);
-        id = choice.begin(spotify, true);
-        choice.begin(yandex, true);
-        assert choice.retry(id, true, false, true, false) == STOP;
-        assert !choice.confirmed(spotify);
-        assert choice.confirmed(yandex);
-        choice.begin(spotify, false);
-        assert !choice.confirmed(spotify);
 
         CoverTransition cover = new CoverTransition();
         assert !cover.begin(spotify);

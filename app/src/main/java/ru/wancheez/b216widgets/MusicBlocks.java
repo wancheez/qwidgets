@@ -234,7 +234,10 @@ final class MusicBlocks {
             }
             PopupMenu menu = new PopupMenu(view.getContext(), view);
             for (String pkg : apps) menu.getMenu().add(MediaPackages.label(pkg))
-                    .setOnMenuItemClickListener(item -> player.start(pkg));
+                    .setOnMenuItemClickListener(item -> {
+                        player.select(pkg);
+                        return true;
+                    });
             menu.show();
         } else if (active == null) {
             if (kind == Kind.playPause) player.start(null);
