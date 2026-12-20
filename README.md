@@ -2,7 +2,7 @@
 
 QWidgets добавляет виджеты на штатный рабочий стол Q05 B216 с Android 14. Можно выбрать готовую карточку или собрать свою из показаний автомобиля, кнопок, прогноза погоды и ярлыков приложений. Карточки добавляются через штатный редактор и располагаются рядом с заводскими.
 
-**[Скачать QWidgets 1.1.1 для B216](https://github.com/wancheez/qwidgets/releases/download/v1.1.1/QWidgets-1.1.1.apk)** · [SHA-256](https://github.com/wancheez/qwidgets/releases/download/v1.1.1/QWidgets-1.1.1.apk.sha256) · [Все выпуски](https://github.com/wancheez/qwidgets/releases) · [История изменений](CHANGELOG.md)
+**[Скачать QWidgets 1.1.2 для B216](https://github.com/wancheez/qwidgets/releases/download/v1.1.2/QWidgets-1.1.2.apk)** · [SHA-256](https://github.com/wancheez/qwidgets/releases/download/v1.1.2/QWidgets-1.1.2.apk.sha256) · [Все выпуски](https://github.com/wancheez/qwidgets/releases) · [История изменений](CHANGELOG.md)
 
 ## Как выглядят виджеты
 
