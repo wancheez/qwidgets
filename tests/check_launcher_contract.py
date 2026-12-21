@@ -43,7 +43,21 @@ sources = base + "widget/source/BaseSourcePanel;"
 binding_type = "Landroidx/viewbinding/ViewBinding;"
 continuation = "Lkotlin/coroutines/Continuation;"
 compat = "Landroid/support/v4/media/"
+wrapper = "repos/MediaSessionScopeWrapper"
+callback = wrapper + "$generateSourceModel$callback$1"
+controller = compat + "session/MediaControllerCompat;"
+status = compat + "session/PlaybackStateCompat;"
+metadata = compat + "MediaMetadataCompat;"
 methods = [
+    (wrapper, "getHandler", "()Landroid/os/Handler;"),
+    (callback, "this$0", base + wrapper + ";"),
+    (callback, "$pkgName", string),
+    (callback, "$this_generateSourceModel", controller),
+    (callback, "doAfterRegister", "()V"),
+    (callback, "dispose", "()V"),
+    (callback, "startUpdateProgress", "()V"),
+    (callback, "onPlaybackStateChanged", f"({status})V"),
+    (callback, "onMetadataChanged", f"({metadata})V"),
     ("util/GlobalContext", "get", "()Landroid/content/Context;"),
     ("enums/PKG$DEFAULT_OTHER", "INSTANCE", base + "enums/PKG$DEFAULT_OTHER;"),
     ("enums/PKG$OTHER", "<init>", f"({string})V"),
@@ -97,7 +111,13 @@ methods = [
      f"({compat}session/MediaControllerCompat;{compat}MediaMetadataCompat;"
      f"{compat}session/PlaybackStateCompat;Landroid/os/Bundle;{string}){base}model/MediaModel;"),
 ]
-required.add((compat + "session/MediaControllerCompat;", "getMediaController", "()Ljava/lang/Object;"))
+required.update({
+    (controller, "getMediaController", "()Ljava/lang/Object;"),
+    (controller, "getPlaybackState", "()" + status),
+    (controller, "getMetadata", "()" + metadata),
+    (status, "getState", "()I"),
+    (metadata, "getString", f"({string}){string}"),
+})
 required.update((base + cls + ";", member, signature) for cls, member, signature in methods)
 area = "Lcom/tinnove/outgoingcard/sdk/business/ServiceAreaCard/"
 entity = "Lcom/tinnove/servicecard/CardEntity;"

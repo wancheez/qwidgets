@@ -42,41 +42,38 @@ public final class StockMusicTest {
 
         SourceChoice choice = new SourceChoice();
         // A source tap never takes the fullscreen or second Play paths.
-        int id = choice.begin(spotify, true, 1000);
+        int id = choice.begin(spotify, true);
         assert choice.switchingTo(spotify) && !choice.switchingTo(yandex);
-        assert !choice.confirmed(yandex, 1200);
+        assert !choice.confirmed(yandex);
         assert choice.pending(id);
-        assert choice.remaining(2800) == 4200;
+        // Connecting, buffering and unrelated sessions cannot expire a selection.
+        for (int i = 0; i < 30; ++i) assert !choice.confirmed(yandex);
+        assert choice.pending(id);
         assert choice.retry(id, true, false, false, false) == STOP;
         assert choice.retry(id, false, false, true, false) == STOP;
-        assert choice.confirmed(spotify, 6999);
+        assert choice.confirmed(spotify);
         assert !choice.pending(id);
-        assert !choice.confirmed(spotify, 6999);
+        assert !choice.confirmed(spotify);
 
-        id = choice.begin(spotify, true, 10000);
-        assert choice.expired(16000);
-        assert choice.remaining(16500) == 0;
-        assert !choice.confirmed(spotify, 16000);
-        assert !choice.pending(id);
-        id = choice.begin(spotify, true, 20000);
+        id = choice.begin(spotify, true);
         choice.cancel();
         assert !choice.pending(id);
-        assert !choice.confirmed(spotify, 21000);
-        id = choice.begin(spotify, true, 23000);
-        choice.begin(yandex, true, 24000);
+        assert !choice.confirmed(spotify);
+        id = choice.begin(spotify, true);
+        choice.begin(yandex, true);
         assert !choice.pending(id);
-        assert !choice.confirmed(spotify, 24500);
-        assert choice.confirmed(yandex, 25000);
+        assert !choice.confirmed(spotify);
+        assert choice.confirmed(yandex);
 
         // A direct press of Play retains its existing launch policy.
-        id = choice.begin(spotify, false, 30000);
+        id = choice.begin(spotify, false);
         assert choice.retry(id, true, false, true, false) == OPEN;
         assert choice.retry(id, false, false, false, false) == WAIT;
         assert choice.retry(id, false, false, true, false) == PLAY;
         assert choice.retry(id, false, false, true, false) == WAIT;
-        assert !choice.confirmed(spotify, 31000);
+        assert !choice.confirmed(spotify);
         assert !choice.pending(id);
-        id = choice.begin(spotify, false, 32000);
+        id = choice.begin(spotify, false);
         assert choice.retry(id, true, true, true, false) == WAIT;
         assert choice.retry(id, true, true, true, true) == STOP;
 

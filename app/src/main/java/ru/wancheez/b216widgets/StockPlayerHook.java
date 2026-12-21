@@ -33,6 +33,7 @@ final class StockPlayerHook {
     private final Method context, flow, value, source, sourcePkg, packageId;
     private final Field instance;
     private static volatile StockPlayback playback;
+    private StockSessionSync sessions;
 
     static synchronized StockPlayback widgetPlayer(Context context) {
         if (playback == null) playback = new StockPlayback(context);
@@ -47,6 +48,7 @@ final class StockPlayerHook {
             hook.sources();
             hook.skipButtons();
             hook.sourceIcon();
+            hook.sessionUpdates();
             hook.startup();
             StockCover.install(loader, BASE);
             StockPlayback.log("hooks ready");
@@ -122,7 +124,7 @@ final class StockPlayerHook {
 
     private StockSources sourceRegistry() {
         try {
-            StockSources registry = new StockSources(loader, BASE, entries);
+            StockSources registry = new StockSources(loader, BASE, entries, sessions);
             hook(registry.activation(), false, p -> {
                 if (registry.isBluetooth(p.args[0]) && playback != null) playback.bluetoothConnected();
             });
@@ -130,6 +132,27 @@ final class StockPlayerHook {
         } catch (ReflectiveOperationException | LinkageError | RuntimeException e) {
             StockPlayback.log("source memory unavailable " + e);
             return null;
+        }
+    }
+
+    private void sessionUpdates() {
+        try {
+            StockSessionSync sync = new StockSessionSync(loader, BASE);
+            Class<?> callback = sync.callback;
+            Method registered = callback.getDeclaredMethod("doAfterRegister");
+            Method disposed = callback.getDeclaredMethod("dispose");
+            Method playing = callback.getDeclaredMethod("startUpdateProgress");
+            hook(disposed, true, p -> sync.disposed(p.thisObject));
+            hook(registered, false, p -> sync.registered(p.thisObject));
+            // B216 calls this once on entry to PLAYING, not on each progress tick.
+            // generateMediaModel only reports the initial state of a cold session.
+            hook(playing, false, p -> {
+                StockPlayback current = playback;
+                if (current != null) current.playingSource(sync.packageId(p.thisObject));
+            });
+            sessions = sync;
+        } catch (ReflectiveOperationException | RuntimeException | LinkageError failure) {
+            StockPlayback.log("session refresh unavailable " + failure);
         }
     }
 

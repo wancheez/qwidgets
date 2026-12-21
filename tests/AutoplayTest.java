@@ -18,6 +18,8 @@ public final class AutoplayTest {
 
         Autoplay cycle = new Autoplay();
         cycle.boot(10, 9, true, true, 1000);
+        assert cycle.playingAtStartup(resume, 1000);
+        assert !cycle.playingAtStartup(resume, 196001);
         assert cycle.remaining(resume, 1000) == 180000;
         assert cycle.remaining(resume, 180999) == 1;
         assert cycle.remaining(resume, 181000) == 0;
@@ -37,6 +39,7 @@ public final class AutoplayTest {
         assert cycle.wake(true, 5000);
         assert cycle.remaining(resume, 5100) == 179900;
         cycle.cancel();
+        assert !cycle.playingAtStartup(always, 6000);
         assert !cycle.wake(true, 6000);
         assert cycle.remaining(resume, 6000) == -1;
         cycle = new Autoplay();
@@ -46,9 +49,11 @@ public final class AutoplayTest {
         assert cycle.remaining(resume, 201) == 179999;
         // A preselected card alone must not claim the first audio session.
         String lite = MediaPackages.LITE;
+        assert cycle.playingAtStartup(always, 220);
         assert !cycle.confirmPlaying(lite, 220);
         cycle.consumePlay();
         cycle.sentPlay(lite, 300);
+        assert !cycle.playingAtStartup(always, 300);
         assert cycle.confirmPlaying(lite, 2100);
         assert !cycle.confirmPlaying(lite, 7300);
         assert cycle.remaining(always, 7300) == -1;

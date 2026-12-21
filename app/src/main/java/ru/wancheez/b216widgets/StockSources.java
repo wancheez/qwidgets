@@ -16,8 +16,11 @@ final class StockSources {
     private final Method name, type, active, flow, value;
     private final Object repo;
     private final Class<?> bluetooth;
+    private final StockSessionSync sessions;
 
-    StockSources(ClassLoader loader, String base, Map<String, Object> apps) throws ReflectiveOperationException {
+    StockSources(ClassLoader loader, String base, Map<String, Object> apps, StockSessionSync sessions)
+            throws ReflectiveOperationException {
+        this.sessions = sessions;
         this.apps = apps;
         Class<?> pkg = loader.loadClass(base + "enums.PKG");
         name = pkg.getMethod("getPackageName");
@@ -85,6 +88,7 @@ final class StockSources {
             if (pkg == null) return;
             if (manual) remember(prefs, pkg);
             boolean changed = activate(pkg);
+            if (sessions != null) sessions.refresh(id);
             if (!manual) StockPlayback.log("autoplay source confirmed " + id + " changed=" + changed);
         } catch (ReflectiveOperationException | RuntimeException e) {
             StockPlayback.log("source confirmation failed " + e);

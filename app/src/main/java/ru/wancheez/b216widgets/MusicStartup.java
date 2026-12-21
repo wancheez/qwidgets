@@ -77,7 +77,9 @@ final class MusicStartup extends BroadcastReceiver {
     }
 
     void playing(String pkg) {
-        boolean confirm = cycle.confirmPlaying(pkg, SystemClock.elapsedRealtime());
+        // An external player may already be audible at boot or resume, before our Play.
+        long now = SystemClock.elapsedRealtime();
+        boolean confirm = cycle.playingAtStartup(player.options, now) || cycle.confirmPlaying(pkg, now);
         cancel();
         if (confirm && sources != null && !sleeping && !player.superseded())
             sources.confirm(pkg, prefs, false);
@@ -163,13 +165,14 @@ final class MusicStartup extends BroadcastReceiver {
     }
 
     private void launch() {
-        cycle.consumePlay();
         try {
             if (!idle()) {
+                checkPlaying();
                 cancel();
                 StockPlayback.log("autoplay skipped: busy");
                 return;
             }
+            cycle.consumePlay();
             String id;
             if (target != null) id = sources.appId(target);
             else if (source.allowed()) id = player.preferred();

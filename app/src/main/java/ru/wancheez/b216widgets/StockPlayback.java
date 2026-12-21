@@ -10,7 +10,6 @@ import android.media.session.MediaSessionManager;
 import android.media.session.PlaybackState;
 import android.os.Handler;
 import android.os.Looper;
-import android.os.SystemClock;
 import android.view.KeyEvent;
 import android.widget.Toast;
 import de.robv.android.xposed.XposedBridge;
@@ -29,7 +28,7 @@ final class StockPlayback {
     private SharedPreferences prefs;
     private MediaSessionManager manager;
     private final SourceChoice selection = new SourceChoice();
-    // Only keep the destination of a Play we actually issued from the source menu.
+    // A pending selection observes playback without taking over the audible session.
     private MediaController pendingSession;
     private ComponentName pendingReceiver;
     private MediaController.Callback pendingCallback;
@@ -99,13 +98,14 @@ final class StockPlayback {
         });
     }
 
+    void playingSource(String pkg) {
+        worker.post(() -> state(pkg, PlaybackState.STATE_PLAYING));
+    }
+
     private void confirm(String pkg) {
-        if (superseded()) return;
-        boolean switching = selection.switchingTo(pkg);
-        boolean selected = selection.confirmed(pkg, SystemClock.elapsedRealtime());
-        if (!switching) return;
+        if (superseded() || !selection.confirmed(pkg)) return;
         clearSwitch();
-        if (selected && !superseded() && sources != null) sources.confirm(pkg, prefs, true);
+        if (sources != null && !superseded()) sources.confirm(pkg, prefs, true);
     }
 
     void syncPlaying() {
@@ -222,18 +222,21 @@ final class StockPlayback {
 
     private boolean enqueue(String requested, boolean manual, Runnable fallback) {
         if (requested == null && preferred() == null) return false;
-        long tappedAt = SystemClock.elapsedRealtime();
         int command = commands.incrementAndGet();
         worker.post(() -> {
             if (command != commands.get()) return;
-            if (manual && selection.switchingTo(requested) && !selection.expired(tappedAt)) {
-                currentCommand = command; // Repeated taps do not extend the deadline.
-                // A timer racing this tap may have skipped its superseded command.
-                if (selection.expired(SystemClock.elapsedRealtime())) checkSwitch(requested, true);
-                return;
-            }
-            stopPending(command);
-            if (start(requested, manual, tappedAt) || superseded()) return;
+            if (selection.switchingTo(requested)) {
+                currentCommand = command;
+                MediaController session = find(requested, true);
+                PlaybackState status = session == null ? null : session.getPlaybackState();
+                if (playing(status)) {
+                    if (status.getState() == PlaybackState.STATE_PLAYING) state(requested, status.getState());
+                    return;
+                }
+                // A fresh user request can retry a player that never created a session.
+                cancelSelection();
+            } else stopPending(command);
+            if (start(requested, manual) || superseded()) return;
             if (manual) notifyUser("Откройте " + MediaPackages.label(requested) + " и запустите музыку");
             else if (fallback != null) main.post(() -> {
                 if (command == commands.get()) fallback.run();
@@ -249,20 +252,20 @@ final class StockPlayback {
         });
     }
 
-    private boolean start(String requested, boolean manual, long tappedAt) {
+    private boolean start(String requested, boolean manual) {
         try {
             if (manual) log("selected " + requested);
             String pkg = requested != null ? requested : preferred();
             if (pkg == null) return false;
             boolean explicit = requested != null;
-            int id = selection.begin(pkg, manual, tappedAt);
-            if (superseded() || selection.expired(SystemClock.elapsedRealtime())) {
+            int id = selection.begin(pkg, manual);
+            if (superseded()) {
                 selection.cancel();
                 return false;
             }
             MediaController session = find(pkg, explicit);
             PlaybackState state = session == null ? null : session.getPlaybackState();
-            if (superseded() || selection.expired(SystemClock.elapsedRealtime())) {
+            if (superseded()) {
                 selection.cancel();
                 return false;
             }
@@ -277,7 +280,7 @@ final class StockPlayback {
                 }
             } else if (session != null) {
                 session.getTransportControls().play();
-                if (manual) watchSwitch(pkg, session);
+                if (manual) observeSwitch(pkg, session);
                 log("resume " + pkg);
                 if (!manual) {
                     selection.cancel();
@@ -292,10 +295,10 @@ final class StockPlayback {
                 return open(pkg, id, explicit);
             }
             if (manual) {
-                long remaining = selection.remaining(SystemClock.elapsedRealtime());
-                if (remaining > 1000)
-                    worker.handler().postDelayed(() -> checkSwitch(pkg, false), selection, 1000);
-                worker.handler().postDelayed(() -> checkSwitch(pkg, true), selection, remaining);
+                if (selection.pending(id)) {
+                    notifyUser("Запускаем " + MediaPackages.label(pkg)
+                            + ". Музыка заиграет, когда плеер будет готов");
+                }
             } else retryAfter(pkg, id, true, explicit, false, 1800);
             return true;
         } catch (RuntimeException failure) {
@@ -305,47 +308,28 @@ final class StockPlayback {
         }
     }
 
-    // Keep tracking the previous player until this session really starts.
-    private void watchSwitch(String pkg, MediaController session) {
+    private void observeSwitch(String pkg, MediaController session) {
+        if (superseded()) return;
         pendingSession = session;
         pendingCallback = new MediaController.Callback() {
             @Override public void onPlaybackStateChanged(PlaybackState status) {
                 if (pendingCallback != this || superseded() || status == null) return;
-                if (status.getState() == PlaybackState.STATE_PLAYING) confirm(pkg);
-                else if (status.getState() == PlaybackState.STATE_ERROR) checkSwitch(pkg, true);
+                if (status.getState() == PlaybackState.STATE_PLAYING) state(pkg, status.getState());
+                else if (status.getState() == PlaybackState.STATE_ERROR) cancelSelection();
+            }
+            @Override public void onSessionDestroyed() {
+                if (pendingCallback == this) cancelSelection();
             }
         };
         try {
             session.registerCallback(pendingCallback, worker.handler());
         } catch (RuntimeException unavailable) {
-            pendingCallback = null; // The scheduled snapshots still run.
+            pendingCallback = null; // The launcher also reports newly registered and playing sessions.
         }
-    }
-
-    private void checkSwitch(String pkg, boolean lastCheck) {
-        if (superseded() || !selection.switchingTo(pkg)) return;
-        try {
-            MediaController session = find(pkg, true);
-            PlaybackState state = session == null ? null : session.getPlaybackState();
-            if (superseded()) return;
-            if (state != null && state.getState() == PlaybackState.STATE_PLAYING) {
-                confirm(pkg);
-                return;
-            }
-            if (!lastCheck && !selection.expired(SystemClock.elapsedRealtime())
-                    && (state == null || state.getState() != PlaybackState.STATE_ERROR)) {
-                if (pendingReceiver != null && pendingSession == null && session != null)
-                    watchSwitch(pkg, session);
-                notifyUser("Подключаем " + MediaPackages.label(pkg) + "…");
-                return;
-            }
-        } catch (RuntimeException unavailable) {
-            log("source check unavailable " + unavailable.getClass().getSimpleName());
-        }
-        if (superseded()) return;
-        cancelSelection();
-        notifyUser("Не удалось переключиться на " + MediaPackages.label(pkg));
-        log("source switch not confirmed " + pkg);
+        // Play can complete between the command and callback registration.
+        PlaybackState status = session.getPlaybackState();
+        if (status != null && status.getState() == PlaybackState.STATE_PLAYING && !superseded())
+            state(pkg, status.getState());
     }
 
     private void clearSwitch() {
@@ -360,10 +344,15 @@ final class StockPlayback {
     }
 
     private void cancelSelection() {
-        MediaController session = pendingSession;
-        ComponentName receiver = pendingReceiver;
         selection.cancel();
         clearSwitch();
+    }
+
+    // Only a new user command or sleep can withdraw an outstanding Play. Never a timer.
+    private void withdrawPlay() {
+        MediaController session = pendingSession;
+        ComponentName receiver = pendingReceiver;
+        cancelSelection();
         if (session == null && receiver == null) return;
         try {
             // Cancel the player's queued Play, never the current global media key target.
@@ -420,7 +409,7 @@ final class StockPlayback {
         for (ResolveInfo receiver : app.getPackageManager().queryBroadcastReceivers(button, 0)) {
             android.content.pm.ActivityInfo info = receiver.activityInfo;
             if (info == null || !info.exported || !info.enabled || !pkg.equals(info.packageName)) continue;
-            if (superseded() || selection.expired(SystemClock.elapsedRealtime())) return false;
+            if (superseded()) return false;
             ComponentName target = new ComponentName(pkg, info.name);
             try {
                 sendKey(target, KeyEvent.KEYCODE_MEDIA_PLAY);
@@ -499,7 +488,7 @@ final class StockPlayback {
 
     private void stopPending(int command) {
         currentCommand = command;
-        cancelSelection();
+        withdrawPlay();
         if (startup != null) startup.cancel();
     }
 

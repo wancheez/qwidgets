@@ -51,6 +51,10 @@ final class Autoplay {
         return matches;
     }
 
+    boolean playingAtStartup(MusicOptions options, long now) {
+        return since >= 0 && pendingSource == null && restoring(options, now);
+    }
+
     void consumePlay() { since = -1; }
 
     // Let a late phone connection settle, but do not police later source changes.
