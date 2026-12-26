@@ -29,7 +29,7 @@ import android.widget.TextView;
 final class NativeSurfaceCard extends FrameLayout implements SurfaceHolder.Callback {
     private final boolean preview;
     private ClimateTheme theme;
-    private ControlsPreview sample;
+    private View sample;
     private final SurfaceView surface;
     private final ImageView artwork;
     private final TextView status;
@@ -117,12 +117,30 @@ final class NativeSurfaceCard extends FrameLayout implements SurfaceHolder.Callb
         status.setTextColor(theme.status);
         if (preview) {
             if (sample != null) removeView(sample);
-            sample = new ControlsPreview(getContext(), theme);
+            if ("presets".equals(block)) {
+                ClimateMemoryCard memory = new ClimateMemoryCard(getContext(), true);
+                memory.applyTheme(theme);
+                sample = memory;
+            } else sample = new ControlsPreview(getContext(), theme);
             addView(sample, new LayoutParams(-1, -1));
         } else {
             command(NativeSurfaceHost.THEME);
             NativeSurfaceHost.log("climate theme " + theme);
         }
+    }
+
+    private final Runnable hold = this::savePreset;
+
+    private void savePreset() {
+        if (!tapPending || remote == null || !frameReady || !visible) return;
+        tapPending = false;
+        sendTap(downX, downY, true);
+    }
+
+    private void cancelTouch() {
+        tapPending = false;
+        main.removeCallbacks(hold);
+        artwork.setTag(null);
     }
 
     private boolean handleSurfaceTouch(MotionEvent event) {
@@ -132,27 +150,38 @@ final class NativeSurfaceCard extends FrameLayout implements SurfaceHolder.Callb
             downX = event.getX();
             downY = event.getY();
             tapPending = true;
+            if ("presets".equals(block) && ClimateMemoryCard.slotRow(getContext(), artwork.getHeight(), downY)) {
+                artwork.setTag(NativeSurfaceCard.class);
+                main.postDelayed(hold, 2000);
+            }
             return true;
         }
         if (action == MotionEvent.ACTION_CANCEL || event.getPointerCount() != 1
                 || Math.abs(event.getX() - downX) > touchSlop
                 || Math.abs(event.getY() - downY) > touchSlop) {
-            tapPending = false;
+            cancelTouch();
         }
         if (action == MotionEvent.ACTION_UP) {
-            if (tapPending) sendTap(downX, downY);
-            tapPending = false;
+            if (tapPending && (!"presets".equals(block) || event.getEventTime() - event.getDownTime() < 500))
+                sendTap(downX, downY, false);
+            cancelTouch();
         }
         return true;
     }
 
-    private void sendTap(float x, float y) {
+    private void sendTap(float x, float y, boolean save) {
         Parcel data = Parcel.obtain();
         try {
             data.writeInterfaceToken(NativeSurfaceHost.TOKEN);
             data.writeFloat(x);
             data.writeFloat(y);
-            remote.transact(NativeSurfaceHost.TAP, data, null, IBinder.FLAG_ONEWAY);
+            int code = NativeSurfaceHost.TAP;
+            if ("presets".equals(block)) {
+                code = NativeSurfaceHost.PRESET_PRESS;
+                data.writeBoolean(save);
+                data.writeLong(android.os.SystemClock.elapsedRealtime());
+            }
+            remote.transact(code, data, null, IBinder.FLAG_ONEWAY);
         } catch (RemoteException failure) {
             NativeSurfaceHost.log("tap IPC: " + failure.getClass().getSimpleName());
         } finally {
@@ -176,6 +205,7 @@ final class NativeSurfaceCard extends FrameLayout implements SurfaceHolder.Callb
         surface.post(this::startWhenMeasured);
     }
     @Override public void surfaceChanged(SurfaceHolder holder, int format, int w, int h) {
+        if (tapPending && (width != w || height != h)) cancelTouch();
         width = w; height = h;
         if (remote != null && !paused) command(NativeSurfaceHost.RESIZE);
         else surface.post(this::startWhenMeasured);
@@ -216,7 +246,8 @@ final class NativeSurfaceCard extends FrameLayout implements SurfaceHolder.Callb
         // Frames and taps travel over Binder, independently of the local SurfaceView.
         paused = true;
         stopCabin();
-        frameReady = tapPending = false;
+        frameReady = false;
+        cancelTouch();
         main.removeCallbacks(frameTimeout);
         command(NativeSurfaceHost.PAUSE);
         hidden.addLast(this);
@@ -480,6 +511,8 @@ final class NativeSurfaceCard extends FrameLayout implements SurfaceHolder.Callb
     }
 
     private void releaseSession() {
+        cancelTouch();
+        frameReady = false;
         stopCabin();
         if (remote != null && remoteDeath != null) {
             try { remote.unlinkToDeath(remoteDeath, 0); } catch (java.util.NoSuchElementException ignored) { }
@@ -498,7 +531,6 @@ final class NativeSurfaceCard extends FrameLayout implements SurfaceHolder.Callb
         main.removeCallbacks(retry);
         main.removeCallbacks(restart);
         callback = null;
-        tapPending = false;
         releaseSession();
         surface.setAlpha(0f);
         if (!incompatible && artwork.getDrawable() == null) {

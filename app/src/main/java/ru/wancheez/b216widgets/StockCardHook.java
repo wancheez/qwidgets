@@ -283,6 +283,9 @@ public final class StockCardHook implements IXposedHookLoadPackage {
         labels.put(CardLayout.MUSIC, "Музыка QWidgets");
         labels.put(CardLayout.WEATHER, "Погода QWidgets");
         labels.put(CardLayout.COMFORT, "Комфорт QWidgets");
+        labels.put(CardLayout.ENERGY, "Энергия");
+        labels.put(CardLayout.WIPERS, "Дворники");
+        labels.put(CardLayout.PRESETS, "Память климата");
         labels.putAll(widgets);
         return WidgetCatalog.json(labels);
     }
@@ -316,6 +319,7 @@ public final class StockCardHook implements IXposedHookLoadPackage {
         boolean preview = api.getName().endsWith("IServicePreviewCard");
         android.view.View content;
         if (CardLayout.CLIMATE.equals(id)) content = new NativeSurfaceCard(context, preview);
+        else if (CardLayout.PRESETS.equals(id)) content = new NativeSurfaceCard(context, preview, "presets");
         else if (CardLayout.MUSIC.equals(id)) content = new MusicCard(context, preview);
         else if (CardLayout.WEATHER.equals(id)) content = new WeatherCard(context, preview);
         else if (CardLayout.COMFORT.equals(id)) content = new ComfortCard(context, preview);

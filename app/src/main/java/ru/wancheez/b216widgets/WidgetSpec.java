@@ -71,10 +71,12 @@ final class WidgetSpec {
         return i;
     }
 
+    enum Caption { TEXT, HIDDEN, ICON }
+
     static final class Block {
         final Kind kind;
         String label;
-        boolean showLabel = true;
+        Caption caption = Caption.TEXT;
         String component;
         int pos, width, height;
         Block(Kind kind, int pos) {
@@ -84,20 +86,53 @@ final class WidgetSpec {
             width = kind.min;
             height = 1;
         }
+        boolean battery() { return kind == Kind.battery || kind == Kind.batteryBar; }
+        boolean nativeIcon() { return kind == Kind.recycle || kind == Kind.defrost; }
+        Caption withoutText() { return nativeIcon() ? Caption.ICON : Caption.HIDDEN; }
+
         boolean covers(int i) {
             return i%4 >= pos%4 && i%4 < pos%4 + width && i/4 >= pos/4 && i/4 < pos/4 + height;
         }
     }
 
-    String id = PREFIX + UUID.randomUUID(), name = "Мой виджет";
+    String id, name = "Мой виджет";
+    WidgetSpec() { this(PREFIX + UUID.randomUUID()); }
+    private WidgetSpec(String id) { this.id = id; }
     final List<Block> blocks = new ArrayList<>();
+
+    // Built-ins share the editor's renderer, but never enter the editable catalog.
+    static WidgetSpec builtIn(String id) {
+        if (!CardLayout.ENERGY.equals(id) && !CardLayout.WIPERS.equals(id)) return null;
+        WidgetSpec card = new WidgetSpec(id);
+        if (CardLayout.ENERGY.equals(id)) {
+            card.add(Kind.batteryBar, 0, 2, "Заряд").caption = Caption.ICON;
+            card.add(Kind.range, 2, 1, "Запас хода");
+            card.add(Kind.tripDistance, 3, 1, "За поездку");
+            card.add(Kind.tripConsumption, 4, 2, "Средний расход");
+            card.add(Kind.tripTime, 6, 1, "Время в пути");
+            card.add(Kind.tripSpeed, 7, 1, "Ср. скорость");
+        } else {
+            card.add(Kind.sensitivity, 0, 4, "Чувствительность дворников · AUTO");
+            card.add(Kind.rain, 4, 2, "Осадки");
+            card.add(Kind.service, 6, 2, "Сервисный режим");
+        }
+        return card;
+    }
+
+    private Block add(Kind kind, int pos, int width, String label) {
+        Block block = new Block(kind, pos);
+        block.width = width;
+        block.label = label;
+        blocks.add(block);
+        return block;
+    }
 
     boolean sameLayout(WidgetSpec other) {
         if (other == null || blocks.size() != other.blocks.size()) return false;
         for (int i = 0; i < blocks.size(); i++) {
             Block a = blocks.get(i), b = other.blocks.get(i);
             if (a.kind != b.kind || a.pos != b.pos || a.width != b.width || a.height != b.height
-                    || a.showLabel != b.showLabel || !a.label.equals(b.label)
+                    || a.caption != b.caption || !a.label.equals(b.label)
                     || !Objects.equals(a.component, b.component)) return false;
         }
         return true;
@@ -118,8 +153,9 @@ final class WidgetSpec {
             for (Block b : card.blocks) {
                 // Older launchers already hide an empty label.
                 JSONObject item = new JSONObject().put("type", b.kind.name()).put("component", b.component)
-                        .put("label", b.showLabel ? b.label : "").put("pos", b.pos).put("w", b.width).put("h", b.height);
-                if (!b.showLabel) item.put("hiddenLabel", b.label);
+                        .put("label", b.caption == Caption.TEXT ? b.label : "").put("pos", b.pos).put("w", b.width).put("h", b.height);
+                if (b.caption != Caption.TEXT) item.put("hiddenLabel", b.label);
+                if (b.caption == Caption.ICON && b.battery()) item.put("batteryIcon", true);
                 items.put(item);
             }
             array.put(new JSONObject().put("id", card.id).put("name", card.name).put("items", items));
@@ -132,8 +168,7 @@ final class WidgetSpec {
         JSONArray cards = new JSONArray(json);
         for (int i = 0; i < cards.length(); i++) {
             JSONObject obj = cards.getJSONObject(i);
-            WidgetSpec card = new WidgetSpec();
-            card.id = obj.getString("id");
+            WidgetSpec card = new WidgetSpec(obj.getString("id"));
             card.name = obj.getString("name");
             if (!card.id.startsWith(PREFIX) || card.name.trim().isEmpty() || result.put(card.id, card) != null)
                 throw new JSONException("Invalid widget");
@@ -145,8 +180,10 @@ final class WidgetSpec {
                 if ("wheelHeat".equals(type)) continue; // Removed block in early drafts.
                 Block b = new Block(Kind.valueOf(type), item.getInt("pos"));
                 b.label = item.getString("label");
-                b.showLabel = !b.label.isEmpty();
-                if (!b.showLabel) b.label = item.optString("hiddenLabel", b.kind.title);
+                if (b.label.isEmpty()) {
+                    b.label = item.optString("hiddenLabel", b.kind.title);
+                    b.caption = b.battery() && item.optBoolean("batteryIcon") ? Caption.ICON : b.withoutText();
+                }
                 if (b.kind == Kind.shortcut) b.component = item.optString("component", "");
                 b.width = item.getInt("w");
                 b.height = item.getInt("h");

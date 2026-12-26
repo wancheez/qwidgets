@@ -1,6 +1,7 @@
 """Read-only contract check against dexdump -d output from the pinned native APKs.
 Usage: python check_native_contract.py climate.dis
 """
+from functools import lru_cache
 import re
 import sys
 from pathlib import Path
@@ -10,6 +11,7 @@ assert len(texts) == 1
 checks = 0
 
 
+@lru_cache(maxsize=None)
 def cls(descriptor):
     for text in texts:
         match = re.search(r"Class descriptor\s+: '" + re.escape(descriptor) + "'", text)
@@ -48,4 +50,37 @@ assert ".switchSeatHeat:" in cls(climate + "window/view/SeatVentHeatContainer;")
 assert ".switchSeatVent:" in cls(climate + "window/view/SeatVentHeatContainer;")
 assert ".switchRecycleMode:" in cls(climate + "window/view/FrontAirContainer;")
 assert ".switchWindowDefroster:" in cls(climate + "window/view/FrontAirContainer;")
-print(f"Climate contract passed: {checks} signatures, base class and four callbacks")
+
+# The preset worker uses the same PlatformManager methods as the OEM presenters.
+manager = climate + "platform/manager/PlatformManager;"
+config = climate + "config/CarConfigUtils;"
+air = climate + "platform/data/AirConst$"
+seat, window, fan, loop = [air + name + ";" for name in ("Seat", "Window", "FanDirection", "RecycleMode")]
+for owner in (manager, config):
+    require(owner, "getInstance", "()" + owner)
+require(config, "isSevenWindMode", "()Z")
+require(manager, "isPlatformReady", "()Z")
+for owner, constants in [(seat, "MAIN DEPUTY"), (window, "BACK"),
+                         (loop, "OUTSIDE_LOOP INNER_LOOP AUTO_LOOP"),
+                         (fan, "FACE FLOOR DEFROST FACE_FLOOR FLOOR_DEFROST FACE_DEFROST "
+                               "FACE_FLOOR_DEFROST FACE_SV FLOOR_SV DEFROST_SV")]:
+    for constant in constants.split():
+        require(owner, constant, owner)
+for name in ("isACPowerOn", "isAuto", "isACOpen"):
+    require(manager, name, "()Ljava/lang/Boolean;")
+for name in ("setACPower", "setAuto", "setAC"):
+    require(manager, name, "(Z)V")
+for name, arg, result, value in [
+        ("FanDirection", "", fan, fan), ("RecycleMode", "", loop, loop),
+        ("Temperature", seat, "Ljava/lang/Float;", "F"), ("FanSpeed", "", "Ljava/lang/Integer;", "I"),
+        ("SeatHeatLevel", seat, "Ljava/lang/Integer;", "I"), ("SeatVentLevel", seat, "Ljava/lang/Integer;", "I")]:
+    require(manager, "get" + name, "(" + arg + ")" + result)
+    require(manager, "set" + name, "(" + arg + value + ")V")
+require(manager, "isWindowDefrosterOpen", "(" + window + ")Ljava/lang/Boolean;")
+require(manager, "setWindowDefroster", "(" + window + "I)V")
+presenter = cls(climate + "basemvp/presenter/FrontAirPresenter;")
+auto = presenter.split("FrontAirPresenter.switchAuto:()V", 1)[1].split("catches", 1)[0]
+assert ".getFanSpeed:" in auto and ".setFanSpeed:" in auto and ".setAuto:" in auto
+rear = presenter.split("FrontAirPresenter.switchWindowDefroster:", 1)[1].split("catches", 1)[0]
+assert "#int 3 " in rear and ".setWindowDefroster:" in rear
+print(f"Climate contract passed: {checks} signatures, base class and native callbacks")

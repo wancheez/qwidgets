@@ -203,12 +203,18 @@ public final class WidgetActivity extends QWidgetsActivity {
         }
         for (Block b : draft.blocks) if (b != moving) {
             String title = b.kind.title;
-            if (!b.showLabel) {
+            if (b.caption == Caption.HIDDEN) {
                 if (b.kind == Kind.shortcut) title = b.label;
                 title += "\nБез подписи";
-            } else if (!b.kind.title.equals(b.label)) title += "\n" + b.label;
+            } else if (b.caption == Caption.TEXT && !b.kind.title.equals(b.label)) title += "\n" + b.label;
             TextView tile = button(title, true, () -> options(b));
             tile.setBackground(CardFrame.background(this, surface, accent));
+            if (b.caption == Caption.ICON) {
+                WidgetIcon icon = new WidgetIcon(b.kind, accent);
+                icon.setBounds(0, 0, dp(44), dp(32));
+                tile.setCompoundDrawables(null, icon, null, null);
+                tile.setCompoundDrawablePadding(dp(4));
+            }
             tile.setMaxLines(3);
             tile.setAutoSizeTextTypeUniformWithConfiguration(11, 21, 1, android.util.TypedValue.COMPLEX_UNIT_SP);
             grid.addView(tile, WidgetGrid.slot(b.pos,b.width,b.height));
@@ -281,24 +287,28 @@ public final class WidgetActivity extends QWidgetsActivity {
     }
 
     private void options(Block b) {
-        String toggle = b.showLabel ? "Скрыть подпись" : "Показать подпись";
-        String[] actions = b.kind == Kind.shortcut
-                ? new String[]{"Подпись", toggle, "Размер", "Переместить", "Удалить", "Выбрать приложение"}
-                : new String[]{"Подпись", toggle, "Размер", "Переместить", "Удалить"};
-        choice(b.kind.title, actions, i -> {
+        String toggle = b.caption != Caption.TEXT ? "Показать подпись"
+                : b.nativeIcon() ? "Значок вместо подписи" : "Скрыть подпись";
+        List<String> actions = new ArrayList<>(List.of("Подпись", toggle, "Размер", "Переместить", "Удалить"));
+        if (b.kind == Kind.shortcut) actions.add("Выбрать приложение");
+        if (b.battery()) actions.add(b.caption == Caption.ICON ? "Скрыть значок" : "Значок вместо подписи");
+        choice(b.kind.title, actions.toArray(new String[0]), i -> {
             if (i == 0) {
                 EditText input = field(b.label);
-                choice("Подпись", new String[]{b.showLabel ? "Готово" : "Сохранить и показать"}, ignored -> {
+                choice("Подпись", new String[]{b.caption == Caption.TEXT ? "Готово" : "Сохранить и показать"}, ignored -> {
                     String label = input.getText().toString().trim();
-                    b.showLabel = !label.isEmpty();
-                    if (b.showLabel) b.label = label;
+                    b.caption = label.isEmpty() ? b.withoutText() : Caption.TEXT;
+                    if (!label.isEmpty()) b.label = label;
                     draw();
                 }, input, null);
             } else if (i == 1) {
-                b.showLabel = !b.showLabel;
+                b.caption = b.caption == Caption.TEXT ? b.withoutText() : Caption.TEXT;
                 draw();
             } else if (i == 2) {
                 resize(b);
+            } else if (i == 5 && b.battery()) {
+                b.caption = b.caption == Caption.ICON ? Caption.HIDDEN : Caption.ICON;
+                draw();
             } else if (i == 5) {
                 pickApp(b);
             } else {

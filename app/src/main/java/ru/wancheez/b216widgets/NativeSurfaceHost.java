@@ -35,7 +35,7 @@ final class NativeSurfaceHost {
     static final String TOKEN = "ru.wancheez.b216widgets.SURFACE_V1";
     static final String PERMISSION = "android.permission.INTERNAL_SYSTEM_WINDOW";
     static final int READY = 1, ERROR = 2, RESIZE = 3, CLOSE = 4, TAP = 5, ARTWORK = 6, THEME = 7, CABIN = 8;
-    static final int PAUSE = 9, RESUME = 10;
+    static final int PAUSE = 9, RESUME = 10, PRESET_PRESS = 11;
     private static final Executor ART = Executors.newSingleThreadExecutor();
     private static final Handler MAIN = new Handler(Looper.getMainLooper());
     private static final Map<IBinder, Session> SESSIONS = new HashMap<>();
@@ -191,6 +191,17 @@ final class NativeSurfaceHost {
                 boolean night = data.readBoolean();
                 MAIN.post(() -> {
                     if (!closed && controls != null) controls.applyTheme(night);
+                });
+                return true;
+            }
+            if (code == PRESET_PRESS) {
+                float x = data.readFloat(), y = data.readFloat();
+                boolean save = data.readBoolean();
+                long sent = data.readLong();
+                MAIN.post(() -> {
+                    long age = SystemClock.elapsedRealtime() - sent;
+                    if (!closed && !paused && controls.memory != null && age >= 0 && age < 1000)
+                        controls.memory.press(x, y, save);
                 });
                 return true;
             }

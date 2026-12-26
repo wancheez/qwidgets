@@ -14,7 +14,10 @@ final class CardLayout {
     static final String MUSIC = "ru.wancheez.b216widgets.MusicCard";
     static final String WEATHER = "ru.wancheez.b216widgets.WeatherCard";
     static final String COMFORT = "ru.wancheez.b216widgets.ComfortCard";
-    private static final Set<String> IDS = Set.of(CLIMATE, MUSIC, WEATHER, COMFORT);
+    static final String ENERGY = "ru.wancheez.b216widgets.EnergyCard";
+    static final String WIPERS = "ru.wancheez.b216widgets.WipersCard";
+    static final String PRESETS = "ru.wancheez.b216widgets.ClimatePresets";
+    private static final Set<String> IDS = Set.of(CLIMATE, MUSIC, WEATHER, COMFORT, ENERGY, WIPERS, PRESETS);
 
     static boolean custom(String id) {
         return id != null && (id.startsWith(WidgetSpec.PREFIX) || IDS.contains(id));

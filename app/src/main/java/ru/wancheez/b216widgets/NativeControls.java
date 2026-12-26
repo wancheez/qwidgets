@@ -22,6 +22,7 @@ final class NativeControls implements AutoCloseable {
     static final String CLIMATE_SHA = "03d95d885aa4c3de3090dabac6865ea81b7b16f50c73f62ec1a047cac7a6caf0";
     static final String VEHICLE_SHA = "72acfb7174627db868c0881f81a86b9ee9147e7e90a07daf93c95ae3a5d45cd8";
     final LinearLayout root;
+    ClimateMemoryCard memory;
     private final Context context;
     private final ClassLoader loader;
     private final List<Object> owners = new ArrayList<>(), skinAdded = new ArrayList<>();
@@ -34,6 +35,7 @@ final class NativeControls implements AutoCloseable {
 
     void applyTheme(boolean night) {
         int color = (night ? ClimateTheme.NIGHT : ClimateTheme.DAY).text;
+        if (memory != null) memory.applyTheme(night ? ClimateTheme.NIGHT : ClimateTheme.DAY);
         if (switchView != null) switchView.applyTheme(night ? ClimateTheme.NIGHT : ClimateTheme.DAY);
         if (wiperDials != null) {
             for (int i = 0; i < wiperDials.getChildCount(); i++) {
@@ -63,6 +65,10 @@ final class NativeControls implements AutoCloseable {
     void setPaused(boolean paused) {
         this.paused = paused;
         root.setVisibility(paused ? View.INVISIBLE : View.VISIBLE);
+        if (memory != null) {
+            if (paused) memory.cancel();
+            else memory.resume();
+        }
         if (switchController != null) switchController.setPaused(paused);
         if (refreshDials != null) {
             main.removeCallbacks(refreshDials);
@@ -83,6 +89,9 @@ final class NativeControls implements AutoCloseable {
                 if ("service".equals(block) || "leavingLock".equals(block)) vehicleSwitch();
                 else if ("sensitivity".equals(block)) wipers();
                 else throw new IllegalArgumentException();
+            } else if ("presets".equals(block) && CLIMATE.equals(context.getPackageName())) {
+                memory = new ClimateMemoryCard(context, false);
+                root.addView(memory, new LinearLayout.LayoutParams(-1, -1));
             } else comfort();
         } catch (Throwable failure) {
             close(); throw new IllegalStateException("Native controls unavailable", failure);
@@ -362,6 +371,7 @@ final class NativeControls implements AutoCloseable {
     }
     @SuppressWarnings("unchecked") @Override public void close() {
         closed = true; main.removeCallbacksAndMessages(null);
+        if (memory != null) memory.cancel();
         if (switchController != null) switchController.close();
         if (primary != null) primary.close();
         for (Object owner : owners) try {

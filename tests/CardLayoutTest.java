@@ -5,6 +5,7 @@ import java.util.Arrays;
 import java.util.List;
 import org.json.JSONArray;
 import org.json.JSONObject;
+import ru.wancheez.b216widgets.WidgetSpec.Caption;
 
 public final class CardLayoutTest {
     private static final String CLIMATE = CardLayout.CLIMATE;
@@ -18,7 +19,17 @@ public final class CardLayoutTest {
         check(CardLayout.restore(initial, STOCK).equals(all), "default cards");
         permutations(new ArrayList<>(), all);
         List<String> deck = List.of(CardLayout.MUSIC, "a", CardLayout.COMFORT, CardLayout.WEATHER,
-                Navigation.CARD, CLIMATE, "c");
+                Navigation.CARD, CardLayout.ENERGY, CLIMATE, CardLayout.WIPERS, "c", CardLayout.PRESETS);
+        for (String id : List.of(CardLayout.ENERGY, CardLayout.WIPERS)) {
+            WidgetSpec fixed = WidgetSpec.builtIn(id);
+            check(fixed.id.equals(id) && !id.startsWith(WidgetSpec.PREFIX), "fixed id");
+            int cells = 0;
+            for (WidgetSpec.Block block : fixed.blocks) {
+                check(fixed.fits(block), "fixed block fits");
+                cells += block.width * block.height;
+            }
+            check(cells == 8, "full 4x2 card");
+        }
         CardLayout.Saved combined = CardLayout.save(json(deck));
         check(new JSONArray(combined.nativeCards).similar(new JSONArray(json(STOCK))), "stock cards only");
         check(CardLayout.restore(combined.state, STOCK).equals(deck), "independent preset positions");
@@ -71,22 +82,42 @@ public final class CardLayoutTest {
         WidgetSpec restored = WidgetSpec.parse(encoded).get(two.id);
         check(shortcut.component.equals(restored.blocks.get(0).component), "launcher component");
         check(shortcut.label.equals(restored.blocks.get(0).label), "shortcut label");
-        check(restored.blocks.get(0).showLabel, "legacy visible label");
-        shortcut.showLabel = false;
+        check(restored.blocks.get(0).caption == Caption.TEXT, "legacy visible label");
+        shortcut.caption = Caption.HIDDEN;
         check(!two.sameLayout(restored), "label toggle invalidates cached grid");
         String hiddenJson = WidgetSpec.encode(List.of(two));
         WidgetSpec noCaption = WidgetSpec.parse(hiddenJson).get(two.id);
-        check(!noCaption.blocks.get(0).showLabel && noCaption.blocks.get(1).showLabel, "visibility per block");
+        check(noCaption.blocks.get(0).caption == Caption.HIDDEN && noCaption.blocks.get(1).caption == Caption.TEXT, "visibility per block");
         check(noCaption.sameLayout(two), "hidden caption survives reload");
-        noCaption.blocks.get(0).showLabel = true;
+        noCaption.blocks.get(0).caption = Caption.TEXT;
         check(noCaption.sameLayout(restored), "restore original caption");
         JSONArray oldCards = new JSONArray(hiddenJson);
         JSONObject oldBlock = oldCards.getJSONObject(0).getJSONArray("items").getJSONObject(0);
         check(oldBlock.getString("label").isEmpty(), "older launchers hide caption");
         oldBlock.remove("hiddenLabel");
         WidgetSpec.Block blank = WidgetSpec.parse(oldCards.toString()).get(two.id).blocks.get(0);
-        check(!blank.showLabel && blank.label.equals(blank.kind.title), "legacy blank label remains hidden");
+        check(blank.caption == Caption.HIDDEN && blank.label.equals(blank.kind.title), "legacy blank label remains hidden");
         check(restored.blocks.get(4).kind.signal == VehicleReadings.Signal.CONSUMPTION, "EV trip");
+        for (WidgetSpec.Kind kind : List.of(WidgetSpec.Kind.battery, WidgetSpec.Kind.batteryBar,
+                WidgetSpec.Kind.recycle, WidgetSpec.Kind.defrost)) {
+            WidgetSpec card = new WidgetSpec();
+            WidgetSpec.Block block = new WidgetSpec.Block(kind, 0);
+            block.label = "Моя подпись";
+            card.blocks.add(block);
+            WidgetSpec original = WidgetSpec.parse(WidgetSpec.encode(List.of(card))).get(card.id);
+            check(original.sameLayout(card), "existing text preserved");
+            block.caption = Caption.ICON;
+            String data = WidgetSpec.encode(List.of(card));
+            WidgetSpec parsed = WidgetSpec.parse(data).get(card.id);
+            check(!original.sameLayout(parsed) && parsed.sameLayout(card), "icon survives catalog reload");
+            check(new JSONArray(data).getJSONObject(0).getJSONArray("items").getJSONObject(0)
+                    .getString("label").isEmpty(), "old launcher hides caption");
+            parsed.blocks.get(0).caption = Caption.TEXT;
+            check(original.sameLayout(parsed), "return to custom text");
+            block.caption = block.withoutText();
+            check(WidgetSpec.parse(WidgetSpec.encode(List.of(card))).get(card.id).sameLayout(card),
+                    "no extra icon on a hidden battery label");
+        }
         List<String> mixed = List.of(one.id, two.id, "a", CLIMATE, "c");
         CardLayout.Saved custom = CardLayout.save(json(mixed));
         check(CardLayout.restore(custom.state, List.of("a","c")).equals(mixed), "two widgets");
