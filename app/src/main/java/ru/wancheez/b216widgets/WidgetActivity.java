@@ -202,19 +202,23 @@ public final class WidgetActivity extends QWidgetsActivity {
                 grid.addView(button("＋", false, () -> select(pos)), WidgetGrid.slot(i,1,1));
         }
         for (Block b : draft.blocks) if (b != moving) {
+            if (b.caption == Caption.ICON) {
+                ImageButton tile = new ImageButton(this);
+                tile.setContentDescription(b.label);
+                tile.setImageDrawable(new WidgetIcon(b.kind, accent));
+                tile.setBackground(CardFrame.background(this, surface, accent));
+                tile.setPadding(dp(32), dp(32), dp(32), dp(32));
+                tile.setOnClickListener(v -> options(b));
+                grid.addView(tile, WidgetGrid.slot(b.pos,b.width,b.height));
+                continue;
+            }
             String title = b.kind.title;
             if (b.caption == Caption.HIDDEN) {
                 if (b.kind == Kind.shortcut) title = b.label;
                 title += "\nБез подписи";
-            } else if (b.caption == Caption.TEXT && !b.kind.title.equals(b.label)) title += "\n" + b.label;
+            } else if (!b.kind.title.equals(b.label)) title += "\n" + b.label;
             TextView tile = button(title, true, () -> options(b));
             tile.setBackground(CardFrame.background(this, surface, accent));
-            if (b.caption == Caption.ICON) {
-                WidgetIcon icon = new WidgetIcon(b.kind, accent);
-                icon.setBounds(0, 0, dp(44), dp(32));
-                tile.setCompoundDrawables(null, icon, null, null);
-                tile.setCompoundDrawablePadding(dp(4));
-            }
             tile.setMaxLines(3);
             tile.setAutoSizeTextTypeUniformWithConfiguration(11, 21, 1, android.util.TypedValue.COMPLEX_UNIT_SP);
             grid.addView(tile, WidgetGrid.slot(b.pos,b.width,b.height));

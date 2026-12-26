@@ -76,12 +76,13 @@ final class WidgetSpec {
     static final class Block {
         final Kind kind;
         String label;
-        Caption caption = Caption.TEXT;
+        Caption caption;
         String component;
         int pos, width, height;
         Block(Kind kind, int pos) {
             this.kind = kind;
             label = kind.title;
+            caption = battery() || nativeIcon() ? Caption.ICON : Caption.TEXT;
             this.pos = pos;
             width = kind.min;
             height = 1;
@@ -105,7 +106,7 @@ final class WidgetSpec {
         if (!CardLayout.ENERGY.equals(id) && !CardLayout.WIPERS.equals(id)) return null;
         WidgetSpec card = new WidgetSpec(id);
         if (CardLayout.ENERGY.equals(id)) {
-            card.add(Kind.batteryBar, 0, 2, "Заряд").caption = Caption.ICON;
+            card.add(Kind.batteryBar, 0, 2, "Заряд");
             card.add(Kind.range, 2, 1, "Запас хода");
             card.add(Kind.tripDistance, 3, 1, "За поездку");
             card.add(Kind.tripConsumption, 4, 2, "Средний расход");
@@ -119,12 +120,11 @@ final class WidgetSpec {
         return card;
     }
 
-    private Block add(Kind kind, int pos, int width, String label) {
+    private void add(Kind kind, int pos, int width, String label) {
         Block block = new Block(kind, pos);
         block.width = width;
         block.label = label;
         blocks.add(block);
-        return block;
     }
 
     boolean sameLayout(WidgetSpec other) {
@@ -180,7 +180,10 @@ final class WidgetSpec {
                 if ("wheelHeat".equals(type)) continue; // Removed block in early drafts.
                 Block b = new Block(Kind.valueOf(type), item.getInt("pos"));
                 b.label = item.getString("label");
-                if (b.label.isEmpty()) {
+                // Saved captions take precedence over the defaults for new blocks.
+                if (!b.label.isEmpty()) {
+                    b.caption = Caption.TEXT;
+                } else {
                     b.label = item.optString("hiddenLabel", b.kind.title);
                     b.caption = b.battery() && item.optBoolean("batteryIcon") ? Caption.ICON : b.withoutText();
                 }

@@ -98,12 +98,22 @@ public final class CardLayoutTest {
         WidgetSpec.Block blank = WidgetSpec.parse(oldCards.toString()).get(two.id).blocks.get(0);
         check(blank.caption == Caption.HIDDEN && blank.label.equals(blank.kind.title), "legacy blank label remains hidden");
         check(restored.blocks.get(4).kind.signal == VehicleReadings.Signal.CONSUMPTION, "EV trip");
-        for (WidgetSpec.Kind kind : List.of(WidgetSpec.Kind.battery, WidgetSpec.Kind.batteryBar,
-                WidgetSpec.Kind.recycle, WidgetSpec.Kind.defrost)) {
+        List<WidgetSpec.Kind> icons = List.of(WidgetSpec.Kind.battery, WidgetSpec.Kind.batteryBar,
+                WidgetSpec.Kind.recycle, WidgetSpec.Kind.defrost);
+        for (WidgetSpec.Kind kind : WidgetSpec.Kind.values()) {
+            WidgetSpec.Block block = new WidgetSpec.Block(kind, 0);
+            check(block.caption == (icons.contains(kind) ? Caption.ICON : Caption.TEXT), "default caption " + kind);
+        }
+        for (WidgetSpec.Kind kind : icons) {
             WidgetSpec card = new WidgetSpec();
             WidgetSpec.Block block = new WidgetSpec.Block(kind, 0);
-            block.label = "Моя подпись";
             card.blocks.add(block);
+            check(WidgetSpec.parse(WidgetSpec.encode(List.of(card))).get(card.id).sameLayout(card),
+                    "new icon survives first save");
+            block.caption = Caption.TEXT;
+            check(WidgetSpec.parse(WidgetSpec.encode(List.of(card))).get(card.id).sameLayout(card),
+                    "show default label survives reload");
+            block.label = "Моя подпись";
             WidgetSpec original = WidgetSpec.parse(WidgetSpec.encode(List.of(card))).get(card.id);
             check(original.sameLayout(card), "existing text preserved");
             block.caption = Caption.ICON;
