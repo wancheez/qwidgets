@@ -2,7 +2,7 @@
 
 QWidgets добавляет виджеты на штатный рабочий стол Q05 B216 с Android 14. Можно выбрать готовую карточку или собрать свою из показаний автомобиля, кнопок, прогноза погоды и ярлыков приложений. Карточки добавляются через штатный редактор и располагаются рядом с заводскими.
 
-**[Скачать QWidgets 1.2.0 для B216](https://github.com/wancheez/qwidgets/releases/download/v1.2.0/QWidgets-1.2.0.apk)** · [SHA-256](https://github.com/wancheez/qwidgets/releases/download/v1.2.0/QWidgets-1.2.0.apk.sha256) · [Все выпуски](https://github.com/wancheez/qwidgets/releases) · [История изменений](CHANGELOG.md)
+**[Скачать QWidgets 1.2.1 для B216](https://github.com/wancheez/qwidgets/releases/download/v1.2.1/QWidgets-1.2.1.apk)** · [SHA-256](https://github.com/wancheez/qwidgets/releases/download/v1.2.1/QWidgets-1.2.1.apk.sha256) · [Все выпуски](https://github.com/wancheez/qwidgets/releases) · [История изменений](CHANGELOG.md)
 
 ## Как выглядят виджеты
 
@@ -16,7 +16,7 @@ QWidgets добавляет виджеты на штатный рабочий с
 
 ## Установка и обновление
 
-Модуль рассчитан на **Q05 B216 с Android 14 и LSPosed**. Совместимость с другими прошивками не гарантируется. Настраивайте виджеты на стоящем автомобиле.
+Модуль рассчитан на **Q05 B216 с Android 14 и LSPosed**. Один APK поддерживает прошивки `SWC.1371.RB216000004` и `SWC.1460.RB216000004`. Настраивайте виджеты на стоящем автомобиле.
 
 1. Скачайте APK из [стабильного выпуска](https://github.com/wancheez/qwidgets/releases/latest) и установите на головное устройство.
 2. Включите QWidgets в LSPosed и проверьте область действия по таблице.
