@@ -27,6 +27,9 @@ def require(descriptor, name, signature):
     checks += 1
 
 
+car = "Lcom/openos/virtualcar/VirtualCar;"
+require(car, "createVirtualCar", "()" + car)
+require(car, "getVirtualCarManager", "(Ljava/lang/String;)Lcom/openos/virtualcar/VirtualCarManagerBase;")
 properties = "Lcom/openos/virtualcar/VirtualCarPropertyManager;"
 listener = "Lcom/openos/virtualcar/VirtualCarPropertyCallBack;"
 require(properties, "getValue", "(II)Ljava/lang/Object;")
@@ -36,6 +39,7 @@ require(listener, "onCallBack", "(Lcom/openos/virtualcar/entity/VirtualCarValue;
 assert "INTERFACE" in cls(listener)
 
 vehicle = "Lcom/wt/vehiclecenter/"
+require(vehicle + "VehicleCenterApplication;", "onCreate", "()V")
 sound = vehicle + "vehiclesetting/sound/views/SoundSystemSettingFragment;"
 require(sound, "launchSoundEffect", "(Ljava/lang/String;)V")
 sound_ui = cls(sound)
@@ -62,6 +66,7 @@ require(vehicle + "vehiclesetting/carbody/viewmodels/CarBodyElseViewModel;", "<i
 require(vehicle + "common/base/BaseSubViewOfPage;", "init", "(" + vehicle + "common/arc/IPageViewContainer;Landroidx/fragment/app/FragmentManager;)V")
 require(vehicle + "common/view/TitleNavigationBarItem;", "getCapsuleView", "()" + vehicle + "common/view/VehNavigationBarView;")
 require(vehicle + "common/view/TitleNavigationBarItem;", "getSelectedItem", "()I")
+require(vehicle + "common/view/VehNavigationBarView;", "isUnable", "Z")
 require("Landroidx/lifecycle/ViewModelStore;", "put", "(Ljava/lang/String;Landroidx/lifecycle/ViewModel;)V")
 require("Landroidx/lifecycle/LifecycleRegistry;", "<init>", "(Landroidx/lifecycle/LifecycleOwner;)V")
 model = cls(vehicle + "vehiclesetting/carbody/models/CarBodyElseModel;")
@@ -91,4 +96,17 @@ assert all(value in stock_security for value in (
 ))
 assert ".onIntercept:" in cls(vehicle + "common/view/VehSwitch;")
 assert "vc_alias_wiper_maintenance_mode" in cls(security_model)
+
+body = vehicle + "vehiclesetting/carbody/"
+lock_binding = vehicle + "common/databinding/FragmentViewholderCarmodelBinding;"
+lock_view = body + "views/DoorAndWindowLockSubView;"
+lock_vm = body + "viewmodels/CarBodySeatAndWindowViewModel;"
+lock_model = body + "models/SeatAndWindowModel;"
+require(lock_binding, "inflate", "(Landroid/view/LayoutInflater;)" + lock_binding)
+require(lock_view, "<init>", "(" + lock_binding + ")V")
+require(lock_view, "mLeavingLockSwitch", vehicle + "vehiclesetting/common/view/TitleWithSwitchViewForFunction;")
+require(lock_vm, "<init>", "()V")
+require(lock_vm, "model", lock_model)
+assert "vc_alias_smart_leaving_lock" in cls(lock_view) and "vc_alias_smart_leaving_lock" in cls(lock_model)
+assert ".getSmartLeavingLock:" in cls(lock_view) and ".setSwitchChecked:" in cls(lock_view)
 print(f"Native B216 contract passed: {checks} exact signatures and native callback/mapping checks")

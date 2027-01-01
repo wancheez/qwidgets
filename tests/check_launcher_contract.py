@@ -1,6 +1,9 @@
-"""Check the launcher's reflected methods in dexdump output."""
+"""Check dexdump output using the Bluetooth class selected for this APK by FirmwareTest."""
 import sys
 
+if len(sys.argv) != 2:
+    sys.exit("Usage: dexdump WT_NewLauncher.apk | python3 tests/check_launcher_contract.py '<Bluetooth class>'")
+bluetooth = "enums/" + sys.argv[1]
 ui = "Lcom/tinnove/miniapp/ui/ue/weather/"
 beans = "Lcom/tinnove/miniapp/libs/bean/"
 weather = beans + "Weather;"
@@ -59,6 +62,7 @@ methods = [
     (callback, "onPlaybackStateChanged", f"({status})V"),
     (callback, "onMetadataChanged", f"({metadata})V"),
     ("util/GlobalContext", "get", "()Landroid/content/Context;"),
+    ("enums/PKG$DEFAULT", "INSTANCE", base + "enums/PKG$DEFAULT;"),
     ("enums/PKG$DEFAULT_OTHER", "INSTANCE", base + "enums/PKG$DEFAULT_OTHER;"),
     ("enums/PKG$OTHER", "<init>", f"({string})V"),
     ("enums/PKG", "getPackageName", "()" + string),
@@ -92,7 +96,7 @@ methods = [
     ("enums/PKG", "getSourceType", "()I"),
     ("enums/PKG", "Companion", base + "enums/PKG$Companion;"),
     ("enums/PKG$Companion", "values", "()[" + pkg),
-    ("enums/PKG$MEDIA_BT", "INSTANCE", base + "enums/PKG$MEDIA_BT;"),
+    (bluetooth, "INSTANCE", base + bluetooth + ";"),
     ("repos/GlobalRepo", "INSTANCE", base + "repos/GlobalRepo;"),
     ("repos/GlobalRepo", "active", f"({pkg})V"),
     ("repos/GlobalRepo", "getActivePkg", "()Lkotlinx/coroutines/flow/StateFlow;"),
@@ -112,6 +116,8 @@ methods = [
      f"{compat}session/PlaybackStateCompat;Landroid/os/Bundle;{string}){base}model/MediaModel;"),
 ]
 required.update({
+    ("Lkotlinx/coroutines/flow/StateFlow;", "getValue", "()Ljava/lang/Object;"),
+    (controller, "getPackageName", "()" + string),
     (controller, "getMediaController", "()Ljava/lang/Object;"),
     (controller, "getPlaybackState", "()" + status),
     (controller, "getMetadata", "()" + metadata),
@@ -121,17 +127,29 @@ required.update({
 required.update((base + cls + ";", member, signature) for cls, member, signature in methods)
 area = "Lcom/tinnove/outgoingcard/sdk/business/ServiceAreaCard/"
 entity = "Lcom/tinnove/servicecard/CardEntity;"
+live = "Lcom/tinnove/servicecard/IServiceCard;"
 preview = "Lcom/tinnove/servicecard/IServicePreviewCard;"
 manager = "Lcom/tinnove/servicearea/DynamicManager;"
 preview_cache = "Lcom/tinnove/servicearea/vertical/adapter/EditCardPreviewCache;"
+prefs = "Lcom/tinnove/comlib/utils/SharedPreferencesUtil;"
+gson = "Lcom/tinnove/comlib/utils/GsonUtils;"
 required.update({
+    ("Lcom/tinnove/comlib/BaseApp;", "getApp", "()Landroid/content/Context;"),
+    (prefs, "sSharedPrefrences", "Landroid/content/SharedPreferences;"),
+    (prefs, "putDataApply", f"({string}Ljava/lang/Object;)Z"),
+    (gson, "strToList", f"({string}Ljava/lang/Class;)Ljava/util/List;"),
+    (gson, "listToStr", f"(Ljava/util/List;Ljava/lang/Class;){string}"),
     (manager, "isDynamicEdit", "Z"),
     (manager, "mAllCards", "Ljava/util/List;"),
     (manager, "mDisplayCards", "Ljava/util/List;"),
     (manager, "mServiceCardMap", "Ljava/util/Map;"),
     (manager, "loadCardMap", "()V"),
+    (manager, "createCard", f"({string}Landroid/os/Bundle;){live}"),
     (manager, "updateCards", "()V"),
     (manager, "cancelEdit", "()V"),
+    (live, "rootView", "()" + view),
+    ("Lcom/tinnove/servicearea/vertical/DynamicView;", "longPress",
+     "(Landroidx/recyclerview/widget/RecyclerView$ViewHolder;)V"),
     (preview, "rootView", f"(Landroid/view/LayoutInflater;Landroid/view/ViewGroup;){view}"),
     (preview_cache, "getPreviewCard", f"(Landroid/content/Context;{string}){preview}"),
     (preview_cache, "mPreviewCardEntities", "Ljava/util/HashMap;"),
@@ -148,6 +166,7 @@ required.update({
 for button in ("search_tv", "img_home", "img_folder", "img_address"):
     required.add(("Lcom/tinnove/outgoingcard/sdk/R$id;", button, "I"))
 owners = {entry[0] for entry in required}
+checks = len(required)
 owner = name = None
 for line in sys.stdin:
     if line.startswith("  Class descriptor"):
@@ -160,4 +179,4 @@ for line in sys.stdin:
             required.discard((owner, name, line.split("'")[1]))
 if required:
     sys.exit(f"Missing launcher members {required}")
-print("Climate theme, weather, navigation and media DEX contract passed")
+print(f"Launcher DEX contract passed: {checks} signatures, {bluetooth}")

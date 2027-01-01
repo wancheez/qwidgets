@@ -15,12 +15,20 @@ import de.robv.android.xposed.XposedHelpers;
 import de.robv.android.xposed.callbacks.XC_LoadPackage;
 import java.util.ArrayList;
 import java.util.List;
+import java.util.Map;
+import java.util.Set;
 
 /** Adapters to exact B216 UI classes. No raw vehicle-property writes or copied callbacks. */
 final class NativeControls implements AutoCloseable {
     static final String CLIMATE = "com.wt.airconditioner", VEHICLE = "com.wt.vehiclecenter";
-    static final String CLIMATE_SHA = "03d95d885aa4c3de3090dabac6865ea81b7b16f50c73f62ec1a047cac7a6caf0";
-    static final String VEHICLE_SHA = "72acfb7174627db868c0881f81a86b9ee9147e7e90a07daf93c95ae3a5d45cd8";
+    // Both ends of the surface connection verify the same package-specific APKs.
+    private static final Map<String, Set<String>> APK_HASHES = Map.of(
+            CLIMATE, Set.of(
+                    "03d95d885aa4c3de3090dabac6865ea81b7b16f50c73f62ec1a047cac7a6caf0", // 2.1.6.v
+                    "4c074f980f5a49d3a7570a31626ce023a692ffba3b9f5a61f73f33329acfdb12"), // 2.1.6.aa
+            VEHICLE, Set.of(
+                    "72acfb7174627db868c0881f81a86b9ee9147e7e90a07daf93c95ae3a5d45cd8", // 2.2.1.278_beta
+                    "a1998adf87e2907762db00928fdc9b751bdfd81b88139e9aba7d37add339d25d")); // 2.2.1.304_beta
     final LinearLayout root;
     ClimateMemoryCard memory;
     private final Context context;
@@ -47,12 +55,19 @@ final class NativeControls implements AutoCloseable {
         for (android.widget.TextView label : labels) if (label != null) label.setTextColor(color);
     }
 
+    static boolean supported(String packageName, String hash) {
+        Set<String> hashes = APK_HASHES.get(packageName);
+        return hashes != null && hashes.contains(hash);
+    }
+
     static boolean accepts(XC_LoadPackage.LoadPackageParam load) {
-        if (!CLIMATE.equals(load.packageName) && !VEHICLE.equals(load.packageName)) return false;
+        if (load.packageName == null || !APK_HASHES.containsKey(load.packageName)
+                || !load.packageName.equals(load.processName) || load.appInfo == null) return false;
         try {
-            return load.packageName.equals(load.processName) && load.appInfo != null
-                    && (CLIMATE.equals(load.packageName) ? CLIMATE_SHA : VEHICLE_SHA)
-                    .equals(StockCardHook.sha256(load.appInfo.sourceDir));
+            String hash = StockCardHook.sha256(load.appInfo.sourceDir);
+            if (supported(load.packageName, hash)) return true;
+            NativeSurfaceHost.log("skipped unsupported " + load.packageName + " APK SHA-256=" + hash);
+            return false;
         } catch (Exception failure) { NativeSurfaceHost.log("unsupported source: " + failure); return false; }
     }
     private final Handler main = new Handler(Looper.getMainLooper());

@@ -40,7 +40,7 @@ final class StockPlayerHook {
         return playback;
     }
 
-    static void install(ClassLoader loader) {
+    static void install(ClassLoader loader, String bluetoothClass) {
         try {
             StockPlayerHook hook = new StockPlayerHook(loader);
             hook.observe();
@@ -49,7 +49,7 @@ final class StockPlayerHook {
             hook.skipButtons();
             hook.sourceIcon();
             hook.sessionUpdates();
-            hook.startup();
+            hook.startup(bluetoothClass);
             StockCover.install(loader, BASE);
             StockPlayback.log("hooks ready");
         } catch (Exception | LinkageError failure) {
@@ -104,7 +104,7 @@ final class StockPlayerHook {
         });
     }
 
-    private void startup() throws ReflectiveOperationException {
+    private void startup(String bluetoothClass) throws ReflectiveOperationException {
         Method getPkg = type("model.SourceModel").getMethod("getPkg");
         Method name = type("enums.PKG").getMethod("getPackageName");
         Class<?> empty = type("enums.PKG$DEFAULT");
@@ -113,7 +113,7 @@ final class StockPlayerHook {
                 android.app.Application.class), false, p -> {
             Context app = (Context) p.args[0];
             if (!"com.tinnove.launcher".equals(app.getPackageName())) return;
-            widgetPlayer(app).installStartup(this::sourceRegistry, () -> {
+            widgetPlayer(app).installStartup(() -> sourceRegistry(bluetoothClass), () -> {
                 Object pkg = getPkg.invoke(currentSource());
                 if (empty.isInstance(pkg) || other.isInstance(pkg)) return true;
                 String id = (String) name.invoke(pkg);
@@ -122,9 +122,9 @@ final class StockPlayerHook {
         });
     }
 
-    private StockSources sourceRegistry() {
+    private StockSources sourceRegistry(String bluetoothClass) {
         try {
-            StockSources registry = new StockSources(loader, BASE, entries, sessions);
+            StockSources registry = new StockSources(loader, BASE, bluetoothClass, entries, sessions);
             hook(registry.activation(), false, p -> {
                 if (registry.isBluetooth(p.args[0]) && playback != null) playback.bluetoothConnected();
             });

@@ -24,8 +24,11 @@ import org.json.JSONObject;
 /** Native B216 cards, persisted separately from stock card lists. */
 public final class StockCardHook implements IXposedHookLoadPackage {
     private static final String LAUNCHER = "com.tinnove.launcher";
-    private static final String APK_SHA256 =
-            "6c9222306af43c32741677020c83b05d6b3f58cb775e8258cce61c7955109f50";
+    static final Map<String, String> LAUNCHER_BLUETOOTH = Map.of(
+            // SWC.1371, 2.2.0.267_beta
+            "6c9222306af43c32741677020c83b05d6b3f58cb775e8258cce61c7955109f50", "PKG$MEDIA_BT",
+            // SWC.1460, 2.2.0.282_beta
+            "98fe6f631c1bf1b874d0b056f363d1ccfc85ed1db4d355d7ab20c929fff51923", "PKG$WT_MEDIA_BT");
     private static final String CARDS = "key_shared_preferences_cards";
     private static final String DISPLAY = "key_shared_preferences_cards_display";
     private static final String PLACEMENT = "b216_widgets_layout_v1";
@@ -38,12 +41,18 @@ public final class StockCardHook implements IXposedHookLoadPackage {
         try {
             if (!LAUNCHER.equals(load.getClass().getField("processName").get(load))) return;
             ApplicationInfo app = (ApplicationInfo) load.getClass().getField("appInfo").get(load);
-            if (app == null || !APK_SHA256.equals(sha256(app.sourceDir))) {
-                XposedBridge.log("B216StockCard: skipped unsupported launcher APK");
+            if (app == null || app.sourceDir == null) {
+                XposedBridge.log("B216StockCard: launcher APK path unavailable");
+                return;
+            }
+            String hash = sha256(app.sourceDir);
+            String bluetoothClass = LAUNCHER_BLUETOOTH.get(hash);
+            if (bluetoothClass == null) {
+                XposedBridge.log("B216StockCard: skipped unsupported launcher APK SHA-256=" + hash);
                 return;
             }
             StockMediaHook.install(load.classLoader);
-            StockPlayerHook.install(load.classLoader);
+            StockPlayerHook.install(load.classLoader, bluetoothClass);
             StockWeatherHook.install(load.classLoader);
             NavigationHook.install(load.classLoader);
             install(load.classLoader);
@@ -341,7 +350,7 @@ public final class StockCardHook implements IXposedHookLoadPackage {
                 });
     }
 
-    private static final android.util.LruCache<String, String> digests = new android.util.LruCache<>(4);
+    private static android.util.LruCache<String, String> digests;
 
     private static String identity(android.system.StructStat stat) {
         return stat.st_dev + ":" + stat.st_ino + ":" + stat.st_size + ":" + stat.st_mtim.tv_sec
@@ -349,6 +358,7 @@ public final class StockCardHook implements IXposedHookLoadPackage {
     }
 
     static synchronized String sha256(String path) throws Exception {
+        if (digests == null) digests = new android.util.LruCache<>(4);
         String key = identity(android.system.Os.stat(path));
         String known = digests.get(key);
         if (known != null) return known;

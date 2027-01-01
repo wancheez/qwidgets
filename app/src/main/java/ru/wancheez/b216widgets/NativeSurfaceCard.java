@@ -284,10 +284,8 @@ final class NativeSurfaceCard extends FrameLayout implements SurfaceHolder.Callb
         int ticket = ++generation;
         verifier.execute(() -> {
             try {
-                String expected = target.equals(NativeControls.VEHICLE)
-                        ? NativeControls.VEHICLE_SHA : NativeControls.CLIMATE_SHA;
                 ApplicationInfo app = getContext().getPackageManager().getApplicationInfo(target, 0);
-                boolean trusted = expected.equals(StockCardHook.sha256(app.sourceDir));
+                boolean trusted = NativeControls.supported(target, StockCardHook.sha256(app.sourceDir));
                 main.post(() -> {
                     if (ticket != generation) return;
                     if (!trusted) {

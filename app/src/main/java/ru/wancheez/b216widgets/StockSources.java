@@ -18,14 +18,14 @@ final class StockSources {
     private final Class<?> bluetooth;
     private final StockSessionSync sessions;
 
-    StockSources(ClassLoader loader, String base, Map<String, Object> apps, StockSessionSync sessions)
-            throws ReflectiveOperationException {
+    StockSources(ClassLoader loader, String base, String bluetoothClass, Map<String, Object> apps,
+                 StockSessionSync sessions) throws ReflectiveOperationException {
         this.sessions = sessions;
         this.apps = apps;
         Class<?> pkg = loader.loadClass(base + "enums.PKG");
         name = pkg.getMethod("getPackageName");
         type = pkg.getMethod("getSourceType");
-        bluetooth = loader.loadClass(base + "enums.PKG$MEDIA_BT");
+        bluetooth = loader.loadClass(base + "enums." + bluetoothClass);
         Class<?> global = loader.loadClass(base + "repos.GlobalRepo");
         repo = global.getField("INSTANCE").get(null);
         active = global.getMethod("active", pkg);

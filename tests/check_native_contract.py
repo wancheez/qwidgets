@@ -30,6 +30,7 @@ def require(descriptor, name, signature):
 
 
 climate = "Lcom/wt/airconditioner/"
+require(climate + "app/AirApplication;", "onCreate", "()V")
 for binding, owner in [("ContainerSeatVentHeatBinding", "SeatVentHeatContainer"), ("PageFrontAirBinding", "FrontAirContainer")]:
     name = climate + "databinding/" + binding + ";"
     require(name, "inflate", "(Landroid/view/LayoutInflater;)" + name)
@@ -38,8 +39,14 @@ for name in ["btnMainSeatHeat", "btnMainSeatVent", "btnCopilotSeatHeat", "btnCop
     require(climate + "databinding/ContainerSeatVentHeatBinding;", name, "Lcom/airbnb/lottie/LottieAnimationView;")
 for name in ["animMainHeat", "animMainVent", "animCopilotHeat", "animCopilotVent"]:
     require(climate + "databinding/ContainerSeatVentHeatBinding;", name, "Landroidx/appcompat/widget/AppCompatImageView;")
-for name in ["lavRecycleMode", "lavRearDefrost"]:
-    require(climate + "databinding/PageFrontAirBinding;", name, climate + "window/view/custom/ScaleLottieAnimationView;")
+front = climate + "databinding/PageFrontAirBinding;"
+custom = climate + "window/view/custom/"
+for name in ["lavRecycleMode", "lavRearDefrost", "lavAc", "lavAuto", "lavFrontAirPower"]:
+    require(front, name, custom + "ScaleLottieAnimationView;")
+for name in ["fivMinusFanSpeed", "fivAddFanSpeed"]:
+    require(front, name, custom + "air/FanImageView;")
+require(front, "ccbFanSpeedBar", custom + "air/CustomConditionerBar;")
+require(front, "wplMainDriverTemp", custom + "air/WheelPickerLow;")
 require(climate + "config/CarConfigUtils;", "removeOnCarConfigChangedListener", "(" + climate + "config/CarConfigUtils$OnCarConfigChangedListener;)V")
 assert "Superclass        : 'Landroid/widget/FrameLayout;'" in cls(climate + "window/view/panel/BaseView;")
 require("Lcom/openos/skin/WTSkinManager;", "h", "Ljava/util/ArrayList;")
@@ -48,8 +55,10 @@ for method in ["detachView", "onDestroy"]:
     require(climate + "basemvp/presenter/BasePresenter;", method, "()V")
 assert ".switchSeatHeat:" in cls(climate + "window/view/SeatVentHeatContainer;")
 assert ".switchSeatVent:" in cls(climate + "window/view/SeatVentHeatContainer;")
-assert ".switchRecycleMode:" in cls(climate + "window/view/FrontAirContainer;")
-assert ".switchWindowDefroster:" in cls(climate + "window/view/FrontAirContainer;")
+front_ui = cls(climate + "window/view/FrontAirContainer;")
+for action in ("switchRecycleMode", "switchWindowDefroster", "setAC", "setAuto", "setACPower",
+               "increaseFanSpeed", "reduceFanSpeed", "setFanSpeed", "setTemperature"):
+    assert f"FrontAirPresenter;.{action}:" in front_ui, action
 
 # The preset worker uses the same PlatformManager methods as the OEM presenters.
 manager = climate + "platform/manager/PlatformManager;"

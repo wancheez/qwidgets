@@ -7,18 +7,24 @@ import de.robv.android.xposed.XC_MethodHook;
 import de.robv.android.xposed.XposedBridge;
 import de.robv.android.xposed.XposedHelpers;
 import de.robv.android.xposed.callbacks.XC_LoadPackage;
+import java.util.Set;
 
 /** Only the B216 instrument cluster media channel. Audio focus and transport stay stock. */
 public final class ClusterMediaHook implements IXposedHookLoadPackage {
     private static final String PACKAGE = "com.tinnove.systemservice";
-    private static final String SHA256 =
-            "73cdefebbe0a39efc5c99cbac12c4d5e30d584d74225cbea965327a1037b4eb7";
+    static final Set<String> APK_HASHES = Set.of(
+            "73cdefebbe0a39efc5c99cbac12c4d5e30d584d74225cbea965327a1037b4eb7", // 1.4.2.aa
+            "4dba89ba4985553e1aee1f9007a5b0dd3148afdc32e00ae01f7e59ec19f9be36"); // 1.4.2.ao
 
     @Override public void handleLoadPackage(XC_LoadPackage.LoadPackageParam load) {
         if (!PACKAGE.equals(load.packageName) || !PACKAGE.equals(load.processName)
                 || load.appInfo == null || load.appInfo.uid != 1000 || Process.myUid() != 1000) return;
         try {
-            if (!SHA256.equals(StockCardHook.sha256(load.appInfo.sourceDir))) return;
+            String hash = StockCardHook.sha256(load.appInfo.sourceDir);
+            if (!APK_HASHES.contains(hash)) {
+                XposedBridge.log("B216Cluster: skipped unsupported system service APK SHA-256=" + hash);
+                return;
+            }
             Class<?> manager = load.classLoader.loadClass(PACKAGE + ".interactive.media.DoubleMediaManager");
             ClusterMediaFilter filter = new ClusterMediaFilter();
             XC_MethodHook detail = new XC_MethodHook() {
