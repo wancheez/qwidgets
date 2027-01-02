@@ -19,8 +19,10 @@ public final class CardLayoutTest {
         check(CardLayout.restore(initial, STOCK).equals(all), "default cards");
         permutations(new ArrayList<>(), all);
         List<String> deck = List.of(CardLayout.MUSIC, "a", CardLayout.COMFORT, CardLayout.WEATHER,
-                Navigation.CARD, CardLayout.ENERGY, CLIMATE, CardLayout.WIPERS, "c", CardLayout.PRESETS);
-        for (String id : List.of(CardLayout.ENERGY, CardLayout.WIPERS)) {
+                CardLayout.GRID_MUSIC, CardLayout.TRIP, Navigation.CARD, CardLayout.ENERGY, CLIMATE,
+                CardLayout.MORNING, CardLayout.WIPERS, CardLayout.GRID_COMFORT, "c", CardLayout.PRESETS, CardLayout.SYSTEM);
+        for (String id : CardLayout.GRIDS.keySet()) {
+            check(deck.contains(id) && CardLayout.custom(id), "registered grid " + id);
             WidgetSpec fixed = WidgetSpec.builtIn(id);
             check(fixed.id.equals(id) && !id.startsWith(WidgetSpec.PREFIX), "fixed id");
             int cells = 0;

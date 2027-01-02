@@ -132,7 +132,7 @@ public final class WidgetActivity extends QWidgetsActivity implements WidgetPrev
         line(gallery, "Мои виджеты", 32, ink, true);
         if (!cards.isEmpty()) gallery(gallery, new ArrayList<>(cards.values()), false);
         line(gallery, "Шаблоны", 27, ink, true);
-        line(gallery, "Выберите шаблон, чтобы создать свою копию. На миниатюрах показаны примеры данных.", 19, muted, false);
+        line(gallery, "Все шаблоны доступны в лаунчере как готовые виджеты. Здесь можно создать свою копию. Данные для примера.", 19, muted, false);
         gallery(gallery, WidgetEditor.templates(), true);
     }
 
@@ -321,6 +321,8 @@ public final class WidgetActivity extends QWidgetsActivity implements WidgetPrev
                 share(choices, button(c.title, category == c, () -> { category = c; draw(); }));
             }
         }
+        if (category == Category.SYSTEM)
+            line(panel, "Данные головного устройства. Если прошивка закрывает доступ к датчику, появится «—».", 18, muted, false);
         for (Block next : candidates) {
             if (next.kind.category != category) continue;
             TextView item = action(panel, next.kind.title + "    " + size(next), false, v -> {

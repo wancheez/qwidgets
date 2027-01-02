@@ -83,7 +83,21 @@ final class WidgetIcon extends Drawable {
             case cabin:
                 line(3,11,6,5,18,5,21,11,21,19,18,19,18,17,6,17,6,19,3,19,3,11,21,11);
                 line(6,14,8,14); line(16,14,18,14); break;
-            case temperatures: case outside: case setTemp:
+            case cpuLoad:
+                lines.addRoundRect(5,5,19,19,2,2,Path.Direction.CW);
+                lines.addRect(9,9,15,15,Path.Direction.CW);
+                for (int i = 8; i <= 16; i += 4) {
+                    line(i,2,i,5); line(i,19,i,22); line(2,i,5,i); line(19,i,22,i);
+                }
+                break;
+            case memoryAvailable: case memoryUsed:
+                lines.addRoundRect(1,6,23,17,2,2,Path.Direction.CW);
+                for (int i = 6; i <= 18; i += 4) { line(i,10,i,13); line(i,17,i,19); }
+                break;
+            case storageAvailable: case storageUsed:
+                lines.addRoundRect(2,12,22,20,2,2,Path.Direction.CW);
+                line(2,14,6,5,18,5,22,14); line(6,16,7,16); line(16,16,18,16); break;
+            case cpuTemperature: case temperatures: case outside: case setTemp:
                 line(9,12,9,5); lines.cubicTo(9,1,15,1,15,5); lines.lineTo(15,12);
                 lines.arcTo(6,11,18,23,-60,300,false);
                 line(12,7,12,17); line(18,6,21,6); line(18,10,20,10); break;
@@ -93,9 +107,9 @@ final class WidgetIcon extends Drawable {
                 line(2,16,13,16); lines.cubicTo(17,16,17,22,13,21); break;
             case tripConsumption:
                 line(14,2,3,14,11,14,10,22,21,9,13,9,14,2); break;
-            case tripTime: case clock:
+            case uptime: case tripTime: case clock:
                 lines.addCircle(12,12,10,Path.Direction.CW); line(12,6,12,12,16,14); break;
-            case tripSpeed: case odometer:
+            case cpuFrequency: case tripSpeed: case odometer:
                 lines.arcTo(2,4,22,24,150,240,true); line(12,15,17,9);
                 lines.addCircle(12,15,1.4f,Path.Direction.CW); break;
             case range: case tripDistance: case tripSummary:

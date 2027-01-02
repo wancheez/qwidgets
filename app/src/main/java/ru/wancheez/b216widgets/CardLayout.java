@@ -1,8 +1,11 @@
 package ru.wancheez.b216widgets;
 
 import java.util.ArrayList;
+import java.util.Collections;
 import java.util.HashSet;
+import java.util.LinkedHashMap;
 import java.util.List;
+import java.util.Map;
 import java.util.Set;
 import org.json.JSONArray;
 import org.json.JSONException;
@@ -17,10 +20,27 @@ final class CardLayout {
     static final String ENERGY = "ru.wancheez.b216widgets.EnergyCard";
     static final String WIPERS = "ru.wancheez.b216widgets.WipersCard";
     static final String PRESETS = "ru.wancheez.b216widgets.ClimatePresets";
-    private static final Set<String> IDS = Set.of(CLIMATE, MUSIC, WEATHER, COMFORT, ENERGY, WIPERS, PRESETS);
+    static final String TRIP = "ru.wancheez.b216widgets.TripCard";
+    static final String GRID_COMFORT = "ru.wancheez.b216widgets.ComfortGrid";
+    static final String MORNING = "ru.wancheez.b216widgets.MorningCard";
+    static final String GRID_MUSIC = "ru.wancheez.b216widgets.MusicGrid";
+    static final String SYSTEM = "ru.wancheez.b216widgets.SystemCard";
+    private static final Set<String> IDS = Set.of(CLIMATE, MUSIC, WEATHER, COMFORT, PRESETS);
+    static final Map<String, String> GRIDS;
+    static {
+        Map<String, String> grids = new LinkedHashMap<>();
+        grids.put(TRIP, "Поездка");
+        grids.put(GRID_COMFORT, "Комфорт");
+        grids.put(MORNING, "Утро");
+        grids.put(GRID_MUSIC, "Музыка");
+        grids.put(ENERGY, "Энергия");
+        grids.put(WIPERS, "Дворники");
+        grids.put(SYSTEM, "Система");
+        GRIDS = Collections.unmodifiableMap(grids);
+    }
 
     static boolean custom(String id) {
-        return id != null && (id.startsWith(WidgetSpec.PREFIX) || IDS.contains(id));
+        return id != null && (id.startsWith(WidgetSpec.PREFIX) || IDS.contains(id) || GRIDS.containsKey(id));
     }
 
     static final class Saved {

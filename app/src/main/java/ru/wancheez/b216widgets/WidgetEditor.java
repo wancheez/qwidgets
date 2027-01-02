@@ -15,44 +15,9 @@ final class WidgetEditor {
     WidgetSpec card() { return draft; }
 
     static List<WidgetSpec> templates() {
-        WidgetSpec drive = new WidgetSpec();
-        drive.name = "Поездка";
-        drive.add(Kind.chargeRange, 0, 2, "Заряд и запас хода");
-        drive.add(Kind.temperatures, 2, 2, "Салон и улица");
-        drive.add(Kind.tripSummary, 4, 2, "За поездку");
-        drive.add(Kind.tripConsumption, 6, 2, "Средний расход");
-
-        WidgetSpec comfort = new WidgetSpec();
-        comfort.name = "Комфорт";
-        comfort.add(Kind.setTemp, 0, 2, "Температура водителя");
-        comfort.add(Kind.temperatures, 2, 2, "Салон и улица");
-        comfort.add(Kind.heatDriver, 4, 1, "Водитель");
-        comfort.add(Kind.heatPassenger, 5, 1, "Пассажир");
-        comfort.add(Kind.recycle, 6, 1, "Рециркуляция");
-        comfort.add(Kind.defrost, 7, 1, "Обогрев стекла");
-
-        WidgetSpec morning = new WidgetSpec();
-        morning.name = "Утро";
-        morning.add(Kind.clock, 0, 2, "Время");
-        morning.add(Kind.compactForecast, 2, 2, "Ближайшие часы");
-        morning.add(Kind.chargeRange, 4, 2, "Заряд и запас хода");
-        morning.add(Kind.cabin, 6, 1, "В салоне");
-        morning.add(Kind.outside, 7, 1, "На улице");
-
-        WidgetSpec music = new WidgetSpec();
-        music.name = "Музыка";
-        music.add(Kind.cover, 0, 1, "Обложка");
-        music.add(Kind.track, 1, 3, "Сейчас играет");
-        music.add(Kind.source, 4, 1, "Источник");
-        music.add(Kind.prevTrack, 5, 1, "Назад");
-        music.add(Kind.playPause, 6, 1, "Пуск / пауза");
-        music.add(Kind.nextTrack, 7, 1, "Вперёд");
-
-        WidgetSpec energy = WidgetSpec.builtIn(CardLayout.ENERGY).copy(true);
-        energy.name = "Энергия";
-        WidgetSpec wipers = WidgetSpec.builtIn(CardLayout.WIPERS).copy(true);
-        wipers.name = "Дворники";
-        return List.of(drive, comfort, morning, music, energy, wipers);
+        List<WidgetSpec> cards = new ArrayList<>();
+        for (String id : CardLayout.GRIDS.keySet()) cards.add(WidgetSpec.builtIn(id).copy(true));
+        return cards;
     }
 
     boolean canUndo() { return !history.isEmpty(); }

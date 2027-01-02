@@ -292,8 +292,7 @@ public final class StockCardHook implements IXposedHookLoadPackage {
         labels.put(CardLayout.MUSIC, "Музыка QWidgets");
         labels.put(CardLayout.WEATHER, "Погода QWidgets");
         labels.put(CardLayout.COMFORT, "Комфорт QWidgets");
-        labels.put(CardLayout.ENERGY, "Энергия");
-        labels.put(CardLayout.WIPERS, "Дворники");
+        labels.putAll(CardLayout.GRIDS);
         labels.put(CardLayout.PRESETS, "Память климата");
         labels.putAll(widgets);
         return WidgetCatalog.json(labels);

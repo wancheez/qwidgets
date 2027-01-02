@@ -3,6 +3,7 @@ package ru.wancheez.b216widgets;
 import android.content.Context;
 import android.graphics.Canvas;
 import android.graphics.Paint;
+import android.graphics.Path;
 import android.graphics.Typeface;
 import android.text.TextPaint;
 import android.text.TextUtils;
@@ -10,7 +11,7 @@ import android.view.View;
 import ru.wancheez.b216widgets.VehicleReadings.Signal;
 import ru.wancheez.b216widgets.WidgetSpec.*;
 
-/** One or two independent subscriptions. Previews never contact VehicleCenter. */
+/** One or two independent subscriptions. Previews use local examples only. */
 final class WidgetReading extends View {
     private final Block block;
     private final boolean preview;
@@ -18,6 +19,7 @@ final class WidgetReading extends View {
     private final Paint number = new Paint(Paint.ANTI_ALIAS_FLAG);
     private final TextPaint detail = new TextPaint(Paint.ANTI_ALIAS_FLAG);
     private final WidgetIcon icon;
+    private final Path chart;
     private ClimateTheme theme = ClimateTheme.DAY;
 
     WidgetReading(Context context, Block block, boolean preview) {
@@ -25,6 +27,7 @@ final class WidgetReading extends View {
         this.block = block;
         this.preview = preview;
         number.setTypeface(Typeface.DEFAULT_BOLD);
+        chart = block.kind == Kind.cpuLoad ? new Path() : null;
         first = new Sample(block.kind.signal);
         second = block.kind.second == null ? null : new Sample(block.kind.second);
         icon = new WidgetIcon(block.kind, theme.text);
@@ -53,13 +56,24 @@ final class WidgetReading extends View {
         final Signal signal;
         double raw;
         String label;
+        float[] history;
         Runnable unsubscribe;
         final Runnable clear = () -> update(Double.NaN);
 
         Sample(Signal signal) {
             this.signal = signal;
-            raw = preview ? example(signal) : Double.NaN;
-            label = signal.label(raw);
+            if (signal == null) {
+                system(preview ? SystemMetrics.example(block.kind.system) : SystemMetrics.MISSING);
+            } else {
+                raw = preview ? example(signal) : Double.NaN;
+                label = signal.label(raw);
+            }
+        }
+
+        private void system(SystemMetrics sample) {
+            raw = sample.number(block.kind);
+            label = sample.label(block.kind);
+            history = sample.history;
         }
 
         void visible(boolean visible) {
@@ -68,6 +82,12 @@ final class WidgetReading extends View {
                 removeCallbacks(clear);
                 if (unsubscribe != null) unsubscribe.run();
                 unsubscribe = null;
+            } else if (unsubscribe == null && signal == null) {
+                unsubscribe = SystemFeed.subscribe(getContext(), block.kind.system, sample -> {
+                    system(sample);
+                    describe();
+                    invalidate();
+                });
             } else if (unsubscribe == null) {
                 unsubscribe = VehicleFeed.subscribe(getContext(), signal, value -> {
                     removeCallbacks(clear);
@@ -115,15 +135,17 @@ final class WidgetReading extends View {
 
     private void heading(Canvas c, float center, float width, int color) {
         boolean text = block.caption == Caption.TEXT;
-        int symbol = dp(text ? 23 : 36);
+        boolean system = block.kind.system != null;
+        int symbol = dp(text ? (system ? 20 : 23) : 36);
         if (!text && block.battery()) symbol = dp(50);
-        float gap = text ? dp(7) : 0;
-        detail.setTextSize(dp(20));
+        float gap = text ? dp(system ? 5 : 7) : 0;
+        int titleSize = dp(system ? 17 : 20);
+        detail.setTextSize(titleSize);
         String title = block.label;
         float full = detail.measureText(title);
         if (text && full + symbol + gap > width) {
             if (full * .85f + symbol + gap > width) { symbol = 0; gap = 0; }
-            detail.setTextSize(Math.max(dp(15), dp(20) * Math.min(1, (width - symbol - gap) / Math.max(1, full))));
+            detail.setTextSize(Math.max(dp(15), titleSize * Math.min(1, (width - symbol - gap) / Math.max(1, full))));
             title = TextUtils.ellipsize(title, detail, width - symbol - gap, TextUtils.TruncateAt.END).toString();
         }
         float x = (getWidth() - symbol - gap - (text ? detail.measureText(title) : 0)) / 2;
@@ -162,13 +184,18 @@ final class WidgetReading extends View {
         float w = getWidth(), h = getHeight(), mid = w / 2;
         float width = w - dp(14);
         if (width <= 0 || h <= 0) return;
-        boolean gauge = block.kind == Kind.batteryBar || block.kind == Kind.chargeRange;
+        boolean usage = block.kind == Kind.memoryUsed || block.kind == Kind.storageUsed;
+        boolean gauge = usage || block.kind == Kind.batteryBar || block.kind == Kind.chargeRange;
         boolean day = theme == ClimateTheme.DAY;
-        int accent = first.raw <= 20 ? (day ? 0xffaa4300 : 0xffffb274) : (day ? 0xff007965 : 0xff72e5c4);
-        int color = first.signal == Signal.SOC && first.raw <= 20 ? accent : theme.text;
+        long percent = Math.round(first.raw);
+        boolean high = (usage || chart != null) && percent >= 75;
+        boolean low = first.signal == Signal.SOC && first.raw <= 20;
+        int accent = high || low ? (day ? 0xffaa4300 : 0xffffb274) : (day ? 0xff007965 : 0xff72e5c4);
+        if (high && percent >= 90) accent = day ? 0xffbd2b34 : 0xffff8c90;
+        int color = low ? accent : theme.text;
         float header = block.caption == Caption.HIDDEN ? 0 : dp(block.caption == Caption.ICON ? 45 : 35);
         int size = block.height > 1 ? 64 : 48;
-        float bar = gauge ? dp(21) : 0;
+        float bar = gauge || block.kind.system != null ? dp(21) : 0;
         float y = (h + header - bar) / 2;
         if (header != 0) heading(c, y - dp(size)/2f - header/2, width, accent);
         if (second == null) value(c, first, mid, y, width, size, color);
@@ -177,7 +204,9 @@ final class WidgetReading extends View {
             value(c, first, w*.25f, y, width*.49f, size, color);
             value(c, second, w*.75f, y, width*.49f, size - 6, theme.text);
         }
-        if (gauge && Double.isFinite(first.raw)) {
+        if (chart != null && first.history != null) {
+            graph(c, w * .08f, y + dp(size)/2f + dp(4), w * .84f, dp(block.height > 1 ? 50 : 24), accent);
+        } else if (gauge && Double.isFinite(first.raw)) {
             float x = w * .08f, top = y + dp(size)/2f + dp(9);
             int r = dp(5);
             detail.setColor(theme.outline);
@@ -185,5 +214,30 @@ final class WidgetReading extends View {
             detail.setColor(accent);
             c.drawRoundRect(x, top, x+(w-2*x)*(float)first.raw/100, top+2*r, r, r, detail);
         }
+    }
+
+    private void graph(Canvas c, float left, float top, float width, float height, int color) {
+        float[] history = first.history;
+        float step = width / (SystemMetrics.HISTORY - 1);
+        float right = left + width;
+        float start = right - (history.length - 1) * step;
+        float last = top + height;
+        chart.rewind();
+        for (int i = 0; i < history.length; i++) {
+            last = top + height * (1 - history[i] / 100);
+            if (i == 0) chart.moveTo(start, last);
+            else chart.lineTo(start + i * step, last);
+        }
+        detail.setStyle(Paint.Style.STROKE);
+        detail.setStrokeWidth(dp(2));
+        detail.setColor(color);
+        c.drawPath(chart, detail);
+        detail.setStyle(Paint.Style.FILL);
+        c.drawCircle(right, last, dp(3), detail);
+        chart.lineTo(right, top + height);
+        chart.lineTo(start, top + height);
+        chart.close();
+        detail.setAlpha(40);
+        c.drawPath(chart, detail);
     }
 }

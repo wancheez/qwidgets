@@ -29,7 +29,7 @@ final class WidgetCell extends LinearLayout {
         setGravity(Gravity.CENTER);
         Kind k = b.kind;
         boolean music = k.category == Category.MUSIC;
-        if (k.signal != null) content = new WidgetReading(context, b, preview);
+        if (k.signal != null || k.system != null) content = new WidgetReading(context, b, preview);
         else if (k == Kind.shortcut) content = AppShortcuts.bind(this, b, preview);
         else if (k.category == Category.CLOCK) content = clock(context, k, preview);
         else if (k.category == Category.WEATHER) content = new WeatherLabel(context, k, preview);
@@ -38,7 +38,7 @@ final class WidgetCell extends LinearLayout {
         else content = new NativeSurfaceCard(context, false, k.name());
 
         addView(content, new LayoutParams(-1, 0, 1));
-        if (b.caption == Caption.TEXT && k.signal == null) {
+        if (b.caption == Caption.TEXT && !(content instanceof WidgetReading)) {
             caption = text(context, b.label, 20);
             int pad = CardFrame.dp(context, 6);
             caption.setPadding(pad, 0, pad, pad);
@@ -50,7 +50,7 @@ final class WidgetCell extends LinearLayout {
             addView(caption, new LayoutParams(-1, CardFrame.dp(context, wrap ? 48 : 34)));
         } else {
             caption = null;
-            if (k.signal == null) content.setContentDescription(b.label);
+            if (!(content instanceof WidgetReading)) content.setContentDescription(b.label);
         }
     }
 

@@ -14,6 +14,7 @@ public final class WidgetEditorTest {
         legacy();
         edits();
         templates();
+        systemBlocks();
         System.out.println("Widget editor, legacy cards, templates and rollback representation passed");
     }
 
@@ -88,6 +89,19 @@ public final class WidgetEditorTest {
 
     private static void templates() throws Exception {
         List<WidgetSpec> cards = WidgetEditor.templates();
+        assert cards.size() == CardLayout.GRIDS.size();
+        assert new HashSet<>(CardLayout.GRIDS.values()).equals(
+                Set.of("Поездка", "Комфорт", "Утро", "Музыка", "Энергия", "Дворники", "Система"));
+        assert WidgetSpec.builtIn(CardLayout.MUSIC) == null && WidgetSpec.builtIn(CardLayout.COMFORT) == null;
+        int index = 0;
+        for (String key : CardLayout.GRIDS.keySet()) {
+            WidgetSpec fixed = WidgetSpec.builtIn(key);
+            WidgetSpec template = cards.get(index++);
+            assert fixed.name.equals(template.name) && fixed.sameLayout(template);
+            assert WidgetSpec.builtIn(template.id) == null;
+            fixed.at(0).label = "Изменено";
+            assert WidgetSpec.builtIn(key).sameLayout(template);
+        }
         Set<String> ids = new HashSet<>();
         Set<Kind> combined = new HashSet<>();
         for (WidgetSpec card : cards) {
@@ -134,5 +148,29 @@ public final class WidgetEditorTest {
         assert !placement.nativeCards.contains(WidgetSpec.PREFIX);
         ids.add("stock");
         assert CardLayout.restore(placement.state, List.of("stock"), ids).equals(placements);
+    }
+
+    private static void systemBlocks() throws Exception {
+        WidgetSpec ready = WidgetSpec.builtIn(CardLayout.SYSTEM);
+        assert ready.blocks.size() == 8;
+        for (Kind k : Kind.values()) {
+            if (k.category != Category.SYSTEM) continue;
+            assert k.system != null && !k.button() && k.signal == null;
+            assert ready.blocks.stream().anyMatch(b -> b.kind == k);
+        }
+        WidgetSpec mixed = new WidgetSpec();
+        mixed.add(Kind.memoryUsed, 4, 1, "Память");
+        mixed.add(Kind.chargeRange, 0, 2, "Заряд");
+        mixed.add(Kind.cpuLoad, 2, 2, "Процессор");
+        mixed.at(2).caption = Caption.HIDDEN;
+        mixed.add(Kind.tripTime, 6, 1, "В пути");
+        String encoded = WidgetSpec.encode(List.of(mixed));
+        assert mixed.sameLayout(WidgetSpec.parse(encoded).get(mixed.id));
+        JSONArray json = new JSONArray(encoded);
+        // A launcher still running the previous module sees the same id and the original vehicle data.
+        json.getJSONObject(0).remove("systemItems");
+        WidgetSpec older = WidgetSpec.parse(json.toString()).get(mixed.id);
+        assert older.blocks.size() == 2 && older.at(0).kind == Kind.chargeRange && older.at(6).kind == Kind.tripTime;
+        assert older.at(4) == null && older.at(2) == null;
     }
 }
