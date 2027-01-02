@@ -12,6 +12,7 @@ java -ea -cp "build/tests:$json" ru.wancheez.b216widgets.StableReleaseTest
 java -ea -cp "build/tests:$json" ru.wancheez.b216widgets.ClusterMediaTest
 java -cp "build/tests:$json" ru.wancheez.b216widgets.CardLayoutTest
 java -ea -cp "build/tests:$json" ru.wancheez.b216widgets.WidgetCatalogTest
+java -ea -cp "build/tests:$json" ru.wancheez.b216widgets.WidgetEditorTest
 java -ea -cp build/tests ru.wancheez.b216widgets.VehicleReadingsTest
 java -ea -cp build/tests ru.wancheez.b216widgets.ClimatePresetTest
 java -ea -cp build/tests ru.wancheez.b216widgets.ClimatePlatformTest

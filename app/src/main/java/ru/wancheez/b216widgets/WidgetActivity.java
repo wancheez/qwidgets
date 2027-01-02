@@ -1,56 +1,99 @@
 package ru.wancheez.b216widgets;
 
-import android.app.*;
+import android.app.AlertDialog;
+import android.content.res.Configuration;
+import android.graphics.Typeface;
 import android.os.Bundle;
-import android.view.*;
+import android.view.Gravity;
+import android.view.View;
+import android.view.ViewGroup;
 import android.widget.*;
-import java.util.*;
+import java.util.ArrayList;
+import java.util.List;
+import java.util.Map;
 import ru.wancheez.b216widgets.WidgetSpec.*;
 
-public final class WidgetActivity extends QWidgetsActivity {
-    private Map<String, WidgetSpec> cards;
-    private WidgetSpec draft;
-    private LinearLayout page;
+public final class WidgetActivity extends QWidgetsActivity implements WidgetPreview.Actions {
+    private WidgetEditor editor;
+    private WidgetPreview preview;
+    private ClimateTheme theme;
     private EditText name;
-    private GridLayout grid;
+    private LinearLayout panel;
+    private ScrollView inspector;
+    private TextView undo, themeButton, viewButton;
+    private int selected = -1;
     private Block moving;
+    private boolean replacing, viewing;
+    private Category category;
+    private int width;
 
     @Override public void onCreate(Bundle state) {
         super.onCreate(state);
+        theme = (getResources().getConfiguration().uiMode & Configuration.UI_MODE_NIGHT_MASK)
+                == Configuration.UI_MODE_NIGHT_YES ? ClimateTheme.NIGHT : ClimateTheme.DAY;
+        width = Math.min(1640, getResources().getConfiguration().screenWidthDp - 48);
+        if (state != null && state.getString("draft") != null) {
+            try {
+                WidgetSpec draft = WidgetSpec.parse(state.getString("draft")).values().iterator().next();
+                theme = state.getBoolean("night") ? ClimateTheme.NIGHT : ClimateTheme.DAY;
+                edit(draft);
+                name.setText(state.getString("name", draft.name));
+                return;
+            } catch (Exception invalid) { message("Не удалось восстановить черновик"); }
+        }
         list();
     }
 
-    private LinearLayout side;
-
-    private void page() {
-        LinearLayout root = new LinearLayout(this);
-        root.setBackgroundColor(bg);
-        int width = getResources().getConfiguration().screenWidthDp;
-        int gutter = dp(Math.max(16, (width - 1640) / 2));
-        root.setPadding(gutter, dp(22), gutter, dp(22));
-        side = column();
-        root.addView(side, new LinearLayout.LayoutParams(dp(Math.min(330, width / 3)), -1));
-        line(side, "QWidgets", 30, ink, true);
-        line(side, "Мои виджеты", 20, muted, false);
-        ScrollView scroll = new ScrollView(this);
-        root.addView(scroll, new LinearLayout.LayoutParams(0, -1, 1));
-        page = column();
-        page.setPadding(dp(24), 0, dp(8), dp(24));
-        scroll.addView(page);
-        setContentView(root);
+    @Override protected void onSaveInstanceState(Bundle state) {
+        if (editor != null) {
+            try {
+                state.putString("draft", WidgetSpec.encode(List.of(editor.card())));
+                state.putString("name", name.getText().toString());
+                state.putBoolean("night", theme == ClimateTheme.NIGHT);
+            } catch (org.json.JSONException invalid) { message("Ошибка сохранения черновика"); }
+        }
+        super.onSaveInstanceState(state);
     }
 
-    private TextView button(String title, boolean selected, Runnable click) {
-        TextView view = new TextView(this);
-        view.setText(title);
-        view.setTextSize(20);
-        if (selected) view.setTypeface(android.graphics.Typeface.DEFAULT_BOLD);
-        view.setTextColor(selected ? accent : ink);
-        view.setGravity(Gravity.CENTER);
-        view.setPadding(dp(8), dp(8), dp(8), dp(8));
-        view.setMinHeight(dp(68));
+    private void message(String text) { Toast.makeText(this, text, Toast.LENGTH_SHORT).show(); }
+
+    private LinearLayout page() {
+        LinearLayout root = column();
+        root.setBackgroundColor(bg);
+        int gutter = dp(Math.max(24, (getResources().getConfiguration().screenWidthDp - width) / 2));
+        root.setPadding(gutter, dp(18), gutter, dp(18));
+        setContentView(root);
+        return root;
+    }
+
+    private LinearLayout row(LinearLayout parent) {
+        LinearLayout row = new LinearLayout(this);
+        row.setGravity(Gravity.CENTER_VERTICAL);
+        row.setBaselineAligned(false);
+        LinearLayout.LayoutParams params = new LinearLayout.LayoutParams(-1, -2);
+        params.topMargin = dp(8);
+        parent.addView(row, params);
+        return row;
+    }
+
+    private void share(LinearLayout row, View view) {
+        LinearLayout.LayoutParams params = new LinearLayout.LayoutParams(0, -2, 1);
+        params.setMargins(dp(4), 0, dp(4), 0);
+        row.addView(view, params);
+    }
+
+    private TextView button(String title, boolean active, Runnable click) {
+        TextView view = WidgetCell.text(this, title, 21);
+        // wrap_content otherwise measures the smallest autosize preset.
+        view.setMinWidth(dp(Math.min(210, 42 + title.length() * 12)));
+        if (active) view.setTypeface(Typeface.DEFAULT_BOLD);
+        view.setTextColor(active ? accent : ink);
+        view.setPadding(dp(12), dp(8), dp(12), dp(8));
+        view.setMinHeight(dp(64));
         view.setFocusable(true);
-        style(view, selected);
+        view.setGravity(Gravity.CENTER);
+        view.setSelected(active);
+        style(view, active);
         view.setOnClickListener(v -> click.run());
         return view;
     }
@@ -62,100 +105,83 @@ public final class WidgetActivity extends QWidgetsActivity {
         input.setTextColor(ink);
         input.setHintTextColor(muted);
         input.setTextSize(23);
-        input.setPadding(dp(20), dp(14), dp(20), dp(14));
-        input.setMinHeight(dp(68));
+        input.setPadding(dp(20), dp(12), dp(20), dp(12));
+        input.setMinHeight(dp(64));
         style(input, false);
         return input;
     }
 
-    private void choice(String title, String[] items, java.util.function.IntConsumer select) {
-        choice(title, items, select, null, null);
-    }
-
-    private void choice(String title, String[] items, java.util.function.IntConsumer select, EditText field, List<AppShortcuts> apps) {
-        Dialog dialog = new Dialog(this);
-        dialog.requestWindowFeature(Window.FEATURE_NO_TITLE);
-        LinearLayout panel = column();
-        panel.setBackgroundColor(bg);
-        panel.setPadding(dp(20), dp(12), dp(20), dp(20));
-        line(panel, title, 26, ink, true);
-        if (field != null) panel.addView(field);
-        if (apps == null) {
-            for (int i = 0; i < items.length; i++) {
-                int index = i;
-                action(panel, items[i], false, v -> {
-                    dialog.dismiss();
-                    select.accept(index);
-                });
-            }
-            action(panel, "Отмена", true, v -> dialog.dismiss());
-            ScrollView scroll = new ScrollView(this);
-            scroll.addView(panel);
-            dialog.setContentView(scroll);
-        } else {
-            ListView list = new ListView(this);
-            list.setAdapter(new BaseAdapter() {
-                @Override public int getCount() { return apps.size(); }
-                @Override public AppShortcuts getItem(int position) { return apps.get(position); }
-                @Override public long getItemId(int position) { return position; }
-                @Override public View getView(int position, View recycled, ViewGroup parent) {
-                    TextView row = recycled == null ? button("", false, () -> {}) : (TextView) recycled;
-                    row.setClickable(false);
-                    row.setFocusable(false);
-                    row.setText(items[position]);
-                    row.setCompoundDrawablePadding(dp(18));
-                    getItem(position).bindIcon(row);
-                    return row;
-                }
-            });
-            list.setOnItemClickListener((parent, view, position, id) -> {
-                dialog.dismiss();
-                select.accept(position);
-            });
-            panel.addView(list, new LinearLayout.LayoutParams(-1, dp(420)));
-            action(panel, "Отмена", true, v -> dialog.dismiss());
-            dialog.setContentView(panel);
-        }
-        dialog.show();
-        dialog.getWindow().setLayout(Math.min(dp(560), getResources().getDisplayMetrics().widthPixels), -2);
-    }
-
     private void list() {
-        draft = null;
-        page();
+        editor = null;
+        preview = null;
+        panel = null;
+        name = null;
+        undo = themeButton = viewButton = null;
+        inspector = null;
+        final Map<String, WidgetSpec> cards;
         try { cards = WidgetSpec.parse(MusicProvider.widgets(this)); }
         catch (Exception e) { message("Ошибка чтения виджетов"); finish(); return; }
-        action(side, "＋ Создать виджет", true, v -> edit(new WidgetSpec()));
-        action(side, "‹   Настройки", false, v -> finish());
-        line(page, "Мои виджеты", 32, ink, true);
-        line(page, cards.isEmpty() ? "Создайте первую карточку из элементов каталога."
-                : "Нажмите на название, чтобы изменить карточку.", 20, muted, false);
-        for (WidgetSpec card : cards.values()) {
-            LinearLayout row = new LinearLayout(this);
-            row.setBaselineAligned(false);
-            LinearLayout.LayoutParams params = new LinearLayout.LayoutParams(-1, -2);
-            params.topMargin = dp(12);
-            page.addView(row, params);
-            row.addView(button(card.name, true, () -> edit(card)), new LinearLayout.LayoutParams(0, -2, 1));
-            LinearLayout.LayoutParams copy = new LinearLayout.LayoutParams(-2, -1);
-            copy.setMargins(dp(8), 0, dp(8), 0);
-            row.addView(button("Дублировать", false, () -> {
-                card.id = new WidgetSpec().id;
-                card.name += " · копия";
-                edit(card);
-            }), copy);
-            row.addView(button("Удалить", false, () ->
-                    choice("Удалить «" + card.name + "»?", new String[]{"Удалить"}, i -> {
-                        cards.remove(card.id);
-                        save();
-                    })));
+        LinearLayout root = page();
+        LinearLayout top = row(root);
+        share(top, button("‹ Настройки", false, this::finish));
+        share(top, button("＋ Создать виджет", true, () -> edit(new WidgetSpec())));
+        ScrollView scroll = new ScrollView(this);
+        root.addView(scroll, new LinearLayout.LayoutParams(-1, 0, 1));
+        LinearLayout gallery = column();
+        scroll.addView(gallery);
+        line(gallery, "Мои виджеты", 32, ink, true);
+        if (!cards.isEmpty()) gallery(gallery, new ArrayList<>(cards.values()), false);
+        line(gallery, "Шаблоны", 27, ink, true);
+        line(gallery, "Выберите шаблон, чтобы создать свою копию. На миниатюрах показаны примеры данных.", 19, muted, false);
+        gallery(gallery, WidgetEditor.templates(), true);
+    }
+
+    private void gallery(LinearLayout gallery, List<WidgetSpec> cards, boolean templates) {
+        int count = Math.max(1, Math.min(3, width / 470));
+        for (int i = 0; i < cards.size(); i += count) {
+            LinearLayout strip = row(gallery);
+            for (int j = 0; j < count; j++) {
+                if (i+j >= cards.size()) { share(strip, new Space(this)); continue; }
+                WidgetSpec card = cards.get(i+j);
+                LinearLayout item = column();
+                item.setPadding(dp(8), dp(10), dp(8), dp(14));
+                share(strip, item);
+                WidgetPreview picture = new WidgetPreview(this);
+                picture.show(card, theme, -1, null, null);
+                picture.setContentDescription(card.name);
+                Runnable open = () -> edit(templates ? card.copy(true) : card);
+                picture.setOnClickListener(v -> open.run());
+                item.addView(picture, new LinearLayout.LayoutParams(-1, -2));
+                LinearLayout actions = row(item);
+                share(actions, button((templates ? "＋ " : "") + card.name, true, open));
+                if (!templates) {
+                    actions.addView(button("Дублировать", false, () -> {
+                        WidgetSpec copy = card.copy(true);
+                        copy.name += " · копия";
+                        edit(copy);
+                    }));
+                    actions.addView(button("Удалить", false, () -> new AlertDialog.Builder(this)
+                            .setTitle("Удалить «" + card.name + "»?")
+                            .setNegativeButton("Отмена", null)
+                            .setPositiveButton("Удалить", (d, which) -> save(card, true)).show()));
+                }
+            }
         }
     }
 
-    private void message(String text) { Toast.makeText(this, text, Toast.LENGTH_LONG).show(); }
-
-    private void save() {
+    private void save(WidgetSpec card, boolean delete) {
         try {
+            Map<String, WidgetSpec> cards = WidgetSpec.parse(MusicProvider.widgets(this));
+            if (delete) cards.remove(card.id);
+            else {
+                String title = name.getText().toString().trim();
+                if (title.isEmpty() || card.blocks.isEmpty()) {
+                    message("Задайте название и добавьте элемент");
+                    return;
+                }
+                card.name = title;
+                cards.put(card.id, card);
+            }
             MusicProvider.saveWidgets(this, WidgetSpec.encode(cards.values()));
             message("Изменения сохранены");
             list();
@@ -163,106 +189,203 @@ public final class WidgetActivity extends QWidgetsActivity {
     }
 
     private void edit(WidgetSpec card) {
-        draft = card;
-        moving = null;
-        page();
-        line(page, "Название виджета", 26, ink, true);
+        editor = new WidgetEditor(card);
+        viewing = false;
+        LinearLayout root = page();
+        LinearLayout top = row(root);
         name = field(card.name);
+        top.addView(button("‹ Назад", false, this::list));
+        if (width >= 700) share(top, name);
+        else root.addView(name);
         name.setHint("Название виджета");
-
-        page.addView(name);
-        grid = new GridLayout(this);
-        grid.setBackground(CardFrame.background(this, tint, muted));
-        int available = getResources().getConfiguration().screenWidthDp;
-        int width = dp(Math.min(682, available - Math.min(330, available / 3) - 64));
-        LinearLayout.LayoutParams size = new LinearLayout.LayoutParams(width, width*330/682);
-        size.topMargin = dp(20);
-        size.gravity = Gravity.CENTER_HORIZONTAL;
-        page.addView(grid, size);
-        draw();
-        action(side, "Сохранить", true, v -> {
-            card.name = name.getText().toString().trim();
-            if (card.name.isEmpty() || card.blocks.isEmpty()) { message("Задайте название и добавьте элемент"); return; }
-            try {
-                cards = WidgetSpec.parse(MusicProvider.widgets(this));
-                cards.put(card.id, card);
-                save();
-            } catch (Exception e) { message("Ошибка чтения виджетов"); }
+        name.setContentDescription("Название виджета");
+        undo = button("Отменить шаг", false, () -> {
+            editor.undo();
+            Block restored = editor.card().at(selected);
+            focus(restored == null ? selected : restored.pos);
         });
-        action(side, "Отмена", false, v -> list());
-        line(side, "Выберите свободную ячейку или нажмите на элемент для настройки.", 18, muted, false);
+        TextView save = button("Сохранить", true, () -> save(editor.card(), false));
+        if (width >= 700) {
+            top.addView(undo);
+            top.addView(save);
+        } else {
+            share(top, undo);
+            share(top, save);
+        }
+        boolean wide = width >= 1050;
+        LinearLayout body = wide ? new LinearLayout(this) : column();
+        body.setPadding(0, dp(16), 0, 0);
+        root.addView(body, new LinearLayout.LayoutParams(-1, 0, 1));
+        LinearLayout left = column();
+        int height = getResources().getConfiguration().screenHeightDp;
+        int pane = wide ? Math.min(710, width / 2) : Math.min(width, Math.max(260, (height - 420)*2));
+        body.addView(left, new LinearLayout.LayoutParams(dp(pane), -2));
+        preview = new WidgetPreview(this);
+        LinearLayout.LayoutParams size = new LinearLayout.LayoutParams(dp(Math.min(682, pane)), -2);
+        size.gravity = Gravity.CENTER_HORIZONTAL;
+        left.addView(preview, size);
+        LinearLayout modes = row(left);
+        themeButton = button("", false, () -> {
+            theme = theme == ClimateTheme.DAY ? ClimateTheme.NIGHT : ClimateTheme.DAY;
+            draw();
+        });
+        viewButton = button("", false, () -> {
+            viewing = !viewing;
+            moving = null;
+            draw();
+        });
+        share(modes, themeButton);
+        share(modes, viewButton);
+        if (wide) line(left, "Данные для примера. Удерживайте блок, чтобы перетащить его. Блоки одного размера можно менять местами.", 18, muted, false);
+
+        inspector = new ScrollView(this);
+        LinearLayout.LayoutParams params = wide ? new LinearLayout.LayoutParams(0, -1, 1)
+                : new LinearLayout.LayoutParams(-1, 0, 1);
+        params.leftMargin = wide ? dp(28) : 0;
+        body.addView(inspector, params);
+        panel = column();
+        panel.setPadding(0, 0, 0, dp(20));
+        inspector.addView(panel);
+        focus(card.blocks.isEmpty() ? 0 : card.blocks.get(0).pos);
+    }
+
+    private void focus(int pos) {
+        selected = pos;
+        moving = null;
+        category = null;
+        replacing = false;
+        draw();
+    }
+
+    @Override public void select(int pos) {
+        if (moving != null) move(moving, pos);
+        else focus(pos);
+    }
+
+    @Override public boolean canMove(Block from, int pos) {
+        return editor != null && editor.canMove(from, pos);
+    }
+
+    @Override public int dropPosition(Block from, int touched) {
+        return editor == null ? -1 : editor.dropPosition(from, touched);
+    }
+
+    @Override public void move(Block from, int pos) {
+        if (editor == null || viewing || !editor.card().blocks.contains(from)) return;
+        if (pos == from.pos) focus(pos);
+        else if (editor.move(from, pos)) focus(from.pos);
+        else message("Выберите свободное место или блок того же размера");
     }
 
     private void draw() {
-        grid.removeAllViews();
-        WidgetGrid.setup(grid);
-        for (int i = 0; i < 8; i++) {
-            int pos = i;
-            if (draft.blocks.stream().noneMatch(b -> b != moving && b.covers(pos)))
-                grid.addView(button("＋", false, () -> select(pos)), WidgetGrid.slot(i,1,1));
+        undo.setEnabled(editor.canUndo());
+        undo.setAlpha(undo.isEnabled() ? 1f : .45f);
+        themeButton.setText(theme == ClimateTheme.DAY ? "Включить ночь" : "Включить день");
+        viewButton.setText(viewing ? "В редактор" : "Предпросмотр");
+        preview.show(editor.card(), theme, viewing ? -1 : selected, moving, viewing ? null : this);
+        panel.removeAllViews();
+        inspector.scrollTo(0, 0);
+        Block b = selected < 0 ? null : editor.card().at(selected);
+        if (viewing) {
+            line(panel, "Предпросмотр", 28, ink, true);
+            line(panel, "Данные демонстрационные. Кнопки автомобиля и приложений отключены.", 20, muted, false);
+        } else if (moving != null) {
+            line(panel, "Переместить блок", 28, ink, true);
+            line(panel, "Выберите левую верхнюю ячейку или блок такого же размера для обмена.", 20, muted, false);
+            action(panel, "Отмена", true, v -> focus(moving.pos));
+        } else if (selected < 0) line(panel, "Выберите ячейку на карточке", 23, muted, false);
+        else if (b == null || replacing) catalog(b);
+        else options(b);
+    }
+
+    private void catalog(Block old) {
+        LinearLayout title = row(panel);
+        if (old != null) title.addView(button("‹ Назад", false, () -> focus(old.pos)));
+        line(title, old == null ? "Добавить блок" : "Заменить " + size(old), 26, ink, true);
+        List<Category> categories = new ArrayList<>();
+        List<Block> candidates = new ArrayList<>();
+        for (Kind k : Kind.values()) {
+            if (old != null && old.kind == k) continue;
+            Block next = editor.candidate(selected, k);
+            if (next == null) continue;
+            if (!categories.contains(k.category)) categories.add(k.category);
+            candidates.add(next);
         }
-        for (Block b : draft.blocks) if (b != moving) {
-            if (b.caption == Caption.ICON) {
-                ImageButton tile = new ImageButton(this);
-                tile.setContentDescription(b.label);
-                tile.setImageDrawable(new WidgetIcon(b.kind, accent));
-                tile.setBackground(CardFrame.background(this, surface, accent));
-                tile.setPadding(dp(32), dp(32), dp(32), dp(32));
-                tile.setOnClickListener(v -> options(b));
-                grid.addView(tile, WidgetGrid.slot(b.pos,b.width,b.height));
-                continue;
+        if (category == null || !categories.contains(category))
+            category = categories.contains(Category.ELECTRIC) ? Category.ELECTRIC : categories.get(0);
+        int cols = width < 600 ? 2 : 3;
+        for (int i = 0; i < categories.size(); i += cols) {
+            LinearLayout choices = row(panel);
+            for (int j = 0; j < cols && i+j < categories.size(); j++) {
+                Category c = categories.get(i+j);
+                share(choices, button(c.title, category == c, () -> { category = c; draw(); }));
             }
-            String title = b.kind.title;
-            if (b.caption == Caption.HIDDEN) {
-                if (b.kind == Kind.shortcut) title = b.label;
-                title += "\nБез подписи";
-            } else if (!b.kind.title.equals(b.label)) title += "\n" + b.label;
-            TextView tile = button(title, true, () -> options(b));
-            tile.setBackground(CardFrame.background(this, surface, accent));
-            tile.setMaxLines(3);
-            tile.setAutoSizeTextTypeUniformWithConfiguration(11, 21, 1, android.util.TypedValue.COMPLEX_UNIT_SP);
-            grid.addView(tile, WidgetGrid.slot(b.pos,b.width,b.height));
+        }
+        for (Block next : candidates) {
+            if (next.kind.category != category) continue;
+            TextView item = action(panel, next.kind.title + "    " + size(next), false, v -> {
+                if (next.kind == Kind.shortcut) pickApp(next);
+                else put(next);
+            });
+            WidgetIcon icon = new WidgetIcon(next.kind, accent);
+            icon.setBounds(0, 0, dp(36), dp(36));
+            item.setCompoundDrawables(icon, null, null, null);
+            item.setCompoundDrawablePadding(dp(16));
         }
     }
 
-    private void select(int pos) {
-        if (moving != null) {
-            int previous = moving.pos;
-            moving.pos = pos;
-            if (!draft.fits(moving)) { moving.pos = previous; message("Недостаточно места"); return; }
-            moving = null;
-            draw();
-            return;
-        }
-        Category[] categories = Category.values();
-        choice("Каталог", Arrays.stream(categories).map(c -> c.title).toArray(String[]::new),
-                i -> catalog(pos, categories[i]));
+    private static String size(Block b) { return b.width + "×" + b.height; }
+
+    private void put(Block b) {
+        if (editor.put(b)) focus(b.pos);
+        else message("Недостаточно места");
     }
 
-    private void catalog(int pos, Category category) {
-        if (category == Category.APPS) {
-            pickApp(new Block(Kind.shortcut, pos));
-            return;
+    private void options(Block block) {
+        line(panel, block.kind.title, 28, ink, true);
+        LinearLayout tools = row(panel);
+        share(tools, button("Заменить", true, () -> { replacing = true; draw(); }));
+        share(tools, button("Переместить", false, () -> { moving = block; draw(); }));
+        share(tools, button("Удалить", false, () -> { editor.remove(block); focus(block.pos); }));
+        if (block.kind == Kind.shortcut)
+            action(panel, "Выбрать приложение", false, v -> pickApp(new Block(block)));
+
+        line(panel, "Размер", 20, muted, false);
+        LinearLayout sizes = null;
+        int i = 0;
+        for (Block option : editor.sizes(block)) {
+            if (i++ % 4 == 0) sizes = row(panel);
+            boolean active = block.width == option.width && block.height == option.height;
+            share(sizes, button(size(option), active, () -> { if (!active) put(option); }));
         }
-        List<Kind> kinds = new ArrayList<>();
-        for (Kind k : Kind.values()) if (k.category == category) kinds.add(k);
-        String[] items = kinds.stream().map(k -> k.title + "   " + k.min + "×1").toArray(String[]::new);
-        choice(category.title, items, i -> {
-            Block b = new Block(kinds.get(i), pos);
-            if (!draft.fits(b)) { message("Выберите свободное место от левой границы элемента"); return; }
-            draft.blocks.add(b);
-            draw();
+        line(panel, "Подпись", 20, muted, false);
+        LinearLayout captions = row(panel);
+        for (Caption c : Caption.values()) {
+            if (c == Caption.ICON && !block.battery() && !block.nativeIcon()) continue;
+            if (c == Caption.HIDDEN && block.nativeIcon()) continue;
+            String title = c == Caption.ICON ? "Значок" : c == Caption.TEXT ? "Показать" : "Скрыть";
+            share(captions, button(title, block.caption == c, () -> {
+                if (block.caption == c) return;
+                Block next = new Block(block);
+                next.caption = c;
+                put(next);
+            }));
+        }
+        action(panel, "Изменить подпись   ·   " + block.label, false, v -> {
+            EditText input = field(block.label);
+            new AlertDialog.Builder(this).setTitle("Подпись").setView(input)
+                    .setNegativeButton("Отмена", null).setPositiveButton("Готово", (d, which) -> {
+                        Block next = new Block(block);
+                        String text = input.getText().toString().trim();
+                        next.caption = text.isEmpty() ? next.withoutText() : Caption.TEXT;
+                        if (!text.isEmpty()) next.label = text;
+                        put(next);
+                    }).show();
         });
     }
 
     private void pickApp(Block block) {
-        Dialog loading = new Dialog(this);
-        loading.requestWindowFeature(Window.FEATURE_NO_TITLE);
-        LinearLayout panel = column();
-        panel.setBackgroundColor(bg);
-        line(panel, "Загрузка приложений…", 20, ink, false);
-        loading.setContentView(panel);
-        loading.show();
+        AlertDialog loading = new AlertDialog.Builder(this).setMessage("Загрузка приложений…").show();
         AppShortcuts.loader.execute(() -> {
             try {
                 List<AppShortcuts> apps = AppShortcuts.installed(getApplicationContext());
@@ -270,15 +393,27 @@ public final class WidgetActivity extends QWidgetsActivity {
                     if (isFinishing() || isDestroyed() || !loading.isShowing()) return;
                     loading.dismiss();
                     if (apps.isEmpty()) { message("Нет доступных приложений"); return; }
-                    String[] labels = apps.stream().map(a -> a.label).toArray(String[]::new);
-                    choice("Ярлыки приложений", labels, index -> {
-                        if (!draft.fits(block)) { message("Ячейка занята"); return; }
-                        AppShortcuts app = apps.get(index);
-                        block.component = app.component.flattenToString();
-                        block.label = app.label;
-                        if (!draft.blocks.contains(block)) draft.blocks.add(block);
-                        draw();
-                    }, null, apps);
+                    BaseAdapter adapter = new BaseAdapter() {
+                        @Override public int getCount() { return apps.size(); }
+                        @Override public AppShortcuts getItem(int position) { return apps.get(position); }
+                        @Override public long getItemId(int position) { return position; }
+                        @Override public View getView(int position, View recycled, ViewGroup parent) {
+                            TextView row = recycled == null ? button("", false, () -> {}) : (TextView)recycled;
+                            row.setClickable(false);
+                            row.setFocusable(false);
+                            row.setText(getItem(position).label);
+                            row.setCompoundDrawablePadding(dp(18));
+                            getItem(position).bindIcon(row);
+                            return row;
+                        }
+                    };
+                    new AlertDialog.Builder(this).setTitle("Ярлыки приложений")
+                            .setNegativeButton("Отмена", null).setAdapter(adapter, (d, i) -> {
+                                AppShortcuts app = apps.get(i);
+                                block.component = app.component.flattenToString();
+                                block.label = app.label;
+                                put(block);
+                            }).show();
                 });
             } catch (RuntimeException unavailable) {
                 runOnUiThread(() -> {
@@ -290,60 +425,10 @@ public final class WidgetActivity extends QWidgetsActivity {
         });
     }
 
-    private void options(Block b) {
-        String toggle = b.caption != Caption.TEXT ? "Показать подпись"
-                : b.nativeIcon() ? "Значок вместо подписи" : "Скрыть подпись";
-        List<String> actions = new ArrayList<>(List.of("Подпись", toggle, "Размер", "Переместить", "Удалить"));
-        if (b.kind == Kind.shortcut) actions.add("Выбрать приложение");
-        if (b.battery()) actions.add(b.caption == Caption.ICON ? "Скрыть значок" : "Значок вместо подписи");
-        choice(b.kind.title, actions.toArray(new String[0]), i -> {
-            if (i == 0) {
-                EditText input = field(b.label);
-                choice("Подпись", new String[]{b.caption == Caption.TEXT ? "Готово" : "Сохранить и показать"}, ignored -> {
-                    String label = input.getText().toString().trim();
-                    b.caption = label.isEmpty() ? b.withoutText() : Caption.TEXT;
-                    if (!label.isEmpty()) b.label = label;
-                    draw();
-                }, input, null);
-            } else if (i == 1) {
-                b.caption = b.caption == Caption.TEXT ? b.withoutText() : Caption.TEXT;
-                draw();
-            } else if (i == 2) {
-                resize(b);
-            } else if (i == 5 && b.battery()) {
-                b.caption = b.caption == Caption.ICON ? Caption.HIDDEN : Caption.ICON;
-                draw();
-            } else if (i == 5) {
-                pickApp(b);
-            } else {
-                if (i == 3) {
-                    moving = b;
-                    message("Выберите левую верхнюю ячейку");
-                } else draft.blocks.remove(b);
-                draw();
-            }
-        });
-    }
-
-    private void resize(Block b) {
-        List<String> sizes = new ArrayList<>();
-        int w = b.width, h = b.height;
-        for (b.width = b.kind.min; b.width <= 4; b.width++)
-            for (b.height = 1; b.height <= 2; b.height++)
-                if (draft.fits(b)) sizes.add(b.width + "×" + b.height);
-        b.width = w;
-        b.height = h;
-        choice("Размер", sizes.toArray(new String[0]), i -> {
-            String[] size = sizes.get(i).split("×");
-            b.width = Integer.parseInt(size[0]);
-            b.height = Integer.parseInt(size[1]);
-            draw();
-        });
-    }
-
     @Override public void onBackPressed() {
-        if (draft == null) finish();
-        else if (moving != null) { moving = null; draw(); }
+        if (editor == null) finish();
+        else if (viewing) { viewing = false; draw(); }
+        else if (moving != null || replacing) focus(selected);
         else list();
     }
 }

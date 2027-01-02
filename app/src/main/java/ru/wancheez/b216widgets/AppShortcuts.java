@@ -159,13 +159,13 @@ final class AppShortcuts {
         image.setPadding(inset, inset, inset, inset);
         image.setImageResource(android.R.drawable.sym_def_app_icon);
         image.setContentDescription(block.label);
-        ComponentName target = ComponentName.unflattenFromString(block.component);
+        ComponentName target = block.component == null ? null : ComponentName.unflattenFromString(block.component);
         loader.execute(() -> {
             Drawable icon = null;
             try {
                 if (target != null) icon = icon(context, target.getPackageName(), target);
             } catch (PackageManager.NameNotFoundException | RuntimeException unavailable) {
-                NativeSurfaceHost.log("shortcut icon unavailable");
+                android.util.Log.w("QWidgets", "shortcut icon unavailable");
             }
             Drawable loaded = icon;
             image.post(() -> {

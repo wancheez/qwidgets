@@ -47,12 +47,18 @@ final class WidgetSpec {
         weekday("День недели", Category.CLOCK, 1, null),
         weather("Погода", Category.WEATHER, 1, null),
         forecast("Прогноз по дням", Category.WEATHER, 4, null),
-        hourly("Прогноз по часам", Category.WEATHER, 4, null);
+        hourly("Прогноз по часам", Category.WEATHER, 4, null),
+        chargeRange("Заряд и запас хода", batteryBar, VehicleReadings.Signal.RANGE),
+        tripSummary("За поездку", tripDistance, VehicleReadings.Signal.DURATION),
+        temperatures("Салон и улица", cabin, VehicleReadings.Signal.OUTSIDE),
+        compactForecast("Ближайшие часы", weather, null);
 
         final String title;
         final Category category;
         final int min;
         final VehicleReadings.Signal signal;
+        final VehicleReadings.Signal second;
+        final Kind fallback;
         Kind(String title) { this(title, Category.CLIMATE, 1, null); }
         Kind(String title, Category category, VehicleReadings.Signal signal) {
             this(title, category, 1, signal);
@@ -62,6 +68,21 @@ final class WidgetSpec {
             this.category = category;
             this.min = min;
             this.signal = signal;
+            second = null;
+            fallback = null;
+        }
+        Kind(String title, Kind fallback, VehicleReadings.Signal second) {
+            this.title = title;
+            this.category = fallback.category;
+            this.min = 2;
+            this.signal = fallback.signal;
+            this.second = second;
+            this.fallback = fallback;
+        }
+
+        boolean button() {
+            return signal == null && category != Category.CLOCK && category != Category.WEATHER
+                    && this != cover && this != track;
         }
     }
 
@@ -87,6 +108,14 @@ final class WidgetSpec {
             width = kind.min;
             height = 1;
         }
+        Block(Block from) {
+            this(from.kind, from.pos);
+            label = from.label;
+            caption = from.caption;
+            component = from.component;
+            width = from.width;
+            height = from.height;
+        }
         boolean battery() { return kind == Kind.battery || kind == Kind.batteryBar; }
         boolean nativeIcon() { return kind == Kind.recycle || kind == Kind.defrost; }
         Caption withoutText() { return nativeIcon() ? Caption.ICON : Caption.HIDDEN; }
@@ -100,6 +129,19 @@ final class WidgetSpec {
     WidgetSpec() { this(PREFIX + UUID.randomUUID()); }
     private WidgetSpec(String id) { this.id = id; }
     final List<Block> blocks = new ArrayList<>();
+
+    WidgetSpec copy(boolean duplicate) {
+        WidgetSpec card = duplicate ? new WidgetSpec() : new WidgetSpec(id);
+        card.name = name;
+        for (Block b : blocks) card.blocks.add(new Block(b));
+        return card;
+    }
+
+    Block at(int pos) {
+        if (pos < 0 || pos >= 8) return null;
+        for (Block b : blocks) if (b.covers(pos)) return b;
+        return null;
+    }
 
     // Built-ins share the editor's renderer, but never enter the editable catalog.
     static WidgetSpec builtIn(String id) {
@@ -120,7 +162,7 @@ final class WidgetSpec {
         return card;
     }
 
-    private void add(Kind kind, int pos, int width, String label) {
+    void add(Kind kind, int pos, int width, String label) {
         Block block = new Block(kind, pos);
         block.width = width;
         block.label = label;
@@ -139,9 +181,13 @@ final class WidgetSpec {
     }
 
     boolean fits(Block b) {
+        return fits(b, b);
+    }
+
+    boolean fits(Block b, Block replaced) {
         if (b.pos < 0 || b.pos >= 8 || b.width < b.kind.min || b.width > 4 - b.pos%4
                 || b.height < 1 || b.height > 2 - b.pos/4) return false;
-        for (Block other : blocks) if (b != other)
+        for (Block other : blocks) if (replaced != other)
             for (int i = 0; i < 8; i++) if (other.covers(i) && b.covers(i)) return false;
         return true;
     }
@@ -151,9 +197,11 @@ final class WidgetSpec {
         for (WidgetSpec card : cards) {
             JSONArray items = new JSONArray();
             for (Block b : card.blocks) {
-                // Older launchers already hide an empty label.
-                JSONObject item = new JSONObject().put("type", b.kind.name()).put("component", b.component)
+                // A launcher still running the previous module must be able to read the entire catalog.
+                Kind legacy = b.kind.fallback != null ? b.kind.fallback : b.kind;
+                JSONObject item = new JSONObject().put("type", legacy.name()).put("component", b.component)
                         .put("label", b.caption == Caption.TEXT ? b.label : "").put("pos", b.pos).put("w", b.width).put("h", b.height);
+                if (legacy != b.kind) item.put("combined", b.kind.name());
                 if (b.caption != Caption.TEXT) item.put("hiddenLabel", b.label);
                 if (b.caption == Caption.ICON && b.battery()) item.put("batteryIcon", true);
                 items.put(item);
@@ -178,7 +226,13 @@ final class WidgetSpec {
                 JSONObject item = items.getJSONObject(j);
                 String type = item.getString("type");
                 if ("wheelHeat".equals(type)) continue; // Removed block in early drafts.
-                Block b = new Block(Kind.valueOf(type), item.getInt("pos"));
+                Kind kind = Kind.valueOf(type);
+                String combined = item.optString("combined");
+                if (!combined.isEmpty()) {
+                    for (Kind k : Kind.values())
+                        if (k.fallback == kind && k.name().equals(combined)) { kind = k; break; }
+                }
+                Block b = new Block(kind, item.getInt("pos"));
                 b.label = item.getString("label");
                 // Saved captions take precedence over the defaults for new blocks.
                 if (!b.label.isEmpty()) {

@@ -50,7 +50,7 @@ final class MusicBlocks {
         Context context = cell.getContext();
         if (instance == null) instance = new MusicBlocks(context.getApplicationContext());
         View content;
-        if (kind == Kind.cover) {
+        if (kind == Kind.cover || kind == Kind.playPause || kind == Kind.nextTrack || kind == Kind.prevTrack) {
             ImageView image = new ImageView(context) {
                 @Override public void onVisibilityAggregated(boolean visible) {
                     super.onVisibilityAggregated(visible);
@@ -59,6 +59,11 @@ final class MusicBlocks {
                 }
             };
             image.setScaleType(ImageView.ScaleType.FIT_CENTER);
+            if (kind != Kind.cover) {
+                image.setImageDrawable(new WidgetIcon(kind, 0xffffffff));
+                int pad = CardFrame.dp(context, 23);
+                image.setPadding(pad, pad, pad, pad);
+            }
             content = image;
         } else {
             TextView label = new TextView(context) {
@@ -196,12 +201,16 @@ final class MusicBlocks {
             else image.setImageResource(android.R.drawable.ic_media_play);
             return;
         }
+        if (view instanceof ImageView) {
+            if (kind == Kind.playPause) {
+                ((WidgetIcon) ((ImageView) view).getDrawable()).playing(playing);
+                view.setContentDescription(playing ? "Пауза" : "Воспроизвести");
+            }
+            return;
+        }
         TextView label = (TextView) view;
         switch (kind) {
             case track: label.setText(track); break;
-            case playPause: label.setText(playing ? "❚❚" : "▶"); break;
-            case prevTrack: label.setText("Ⅰ◀"); break;
-            case nextTrack: label.setText("▶Ⅰ"); break;
             case source: label.setText(sourceName == null ? "Выбрать" : sourceName); break;
             default: break;
         }
